@@ -16,7 +16,8 @@ use backbuffer_core::settings::{sync_windows_run_entry, AppPaths, SettingsStore}
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
+use windows::Win32::System::Memory::{SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS};
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, ReleaseMutex};
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
     NOTIFYICONDATAW,
@@ -25,9 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetWindowLongPtrW, LoadIconW, PeekMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    TrackPopupMenu, TranslateMessage, CREATESTRUCTW, GWLP_USERDATA, IDI_APPLICATION, MF_STRING,
-    MSG, PM_REMOVE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW,
+    TrackPopupMenu, TranslateMessage, WaitMessage, CREATESTRUCTW, GWLP_USERDATA, IDI_APPLICATION,
+    MF_STRING, MSG, PM_REMOVE, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW,
 };
 
 const HOTKEY_SAVE_ID: i32 = 1;
@@ -80,9 +81,13 @@ fn main() {
 
     let mut settings = SettingsStore::load_from(&AppPaths::settings_path());
 
+    let mut startup_error: Option<String> = None;
     let mut coordinator = match CaptureCoordinator::start(settings.clone()) {
         Ok(c) => Some(c),
-        Err(_) => None,
+        Err(e) => {
+            startup_error = Some(e.to_string());
+            None
+        }
     };
 
     let tray_hwnd = create_tray_window(wm_show_existing).expect("Failed to create tray window");
@@ -95,6 +100,15 @@ fn main() {
 
     if !start_minimized {
         OPEN_CONSOLE_FLAG.store(true, Ordering::Relaxed);
+    } else {
+        unsafe {
+            let _ = SetProcessWorkingSetSizeEx(
+                GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+                SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+            );
+        }
     }
 
     while !QUIT_FLAG.load(Ordering::Relaxed) {
@@ -114,7 +128,7 @@ fn main() {
 
         if SAVE_CLIP_FLAG.swap(false, Ordering::Relaxed) {
             if let Some(coord) = &coordinator {
-                let _ = coord.save_clip(&AppPaths::masters_dir());
+                coord.save_clip_async(AppPaths::masters_dir());
             }
         }
 
@@ -130,7 +144,7 @@ fn main() {
                 .into_iter()
                 .map(|w| (w.hwnd_raw, w.title))
                 .collect();
-            let telemetry = current_telemetry(coordinator.as_ref());
+            let telemetry = current_telemetry(coordinator.as_ref(), startup_error.as_deref());
             let target = current_target.clone();
             if let Ok(host) = D3D11EguiHost::create("Backbuffer", 780, 560, true) {
                 console_host = Some(host);
@@ -144,14 +158,14 @@ fn main() {
         }
 
         if let (Some(host), Some(ui_state)) = (console_host.as_mut(), console_state.as_mut()) {
-            ui_state.telemetry = current_telemetry(coordinator.as_ref());
+            ui_state.telemetry = current_telemetry(coordinator.as_ref(), startup_error.as_deref());
             match host.render_frame(|ui| draw_console_ui(ui, ui_state)) {
                 Ok(true) => {
                     for action in ui_state.take_actions() {
                         match action {
                             ConsoleAction::SaveClipNow => {
                                 if let Some(coord) = &coordinator {
-                                    let _ = coord.save_clip(&AppPaths::masters_dir());
+                                    coord.save_clip_async(AppPaths::masters_dir());
                                 }
                             }
                             ConsoleAction::TogglePause => {
@@ -197,7 +211,9 @@ fn main() {
                 }
             }
         } else {
-            std::thread::sleep(std::time::Duration::from_millis(16));
+            unsafe {
+                let _ = WaitMessage();
+            }
         }
     }
 
@@ -216,7 +232,10 @@ fn main() {
     }
 }
 
-fn current_telemetry(coordinator: Option<&CaptureCoordinator>) -> ConsoleTelemetry {
+fn current_telemetry(
+    coordinator: Option<&CaptureCoordinator>,
+    startup_error: Option<&str>,
+) -> ConsoleTelemetry {
     if let Some(coord) = coordinator {
         let s = coord.stats();
         ConsoleTelemetry {
@@ -228,7 +247,11 @@ fn current_telemetry(coordinator: Option<&CaptureCoordinator>) -> ConsoleTelemet
         }
     } else {
         ConsoleTelemetry {
-            state: EngineState::Error("CaptureCoordinator unavailable".to_string()),
+            state: EngineState::Error(
+                startup_error
+                    .unwrap_or("CaptureCoordinator unavailable")
+                    .to_string(),
+            ),
             active_fps: 0.0,
             gpu_name: "Unknown GPU".to_string(),
             capture_strategy: "None".to_string(),
