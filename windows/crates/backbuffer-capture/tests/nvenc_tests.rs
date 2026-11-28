@@ -1,7 +1,6 @@
 use backbuffer_capture::CaptureError;
 use backbuffer_capture::d3d11_device::NvidiaGpuDevice;
 use backbuffer_capture::encoder_nvenc::{EncoderConfig, NvencEncoder, VideoEncoder};
-use backbuffer_capture::nvenc_ffi::{NvencApi, nv_enc_struct_version, nvenc_api_version};
 use backbuffer_core::model::VideoCodec;
 use backbuffer_core::muxer::{MuxConfig, mux_snapshot_to_mp4};
 use backbuffer_core::ring_buffer::{PacketSink, RingBufferSink};
@@ -30,6 +29,13 @@ fn nvenc_abi_struct_versions_and_missing_dll_error() {
         .err()
         .expect("missing DLL should fail");
     assert!(matches!(err, CaptureError::UnsupportedGpu(_)), "got {err:?}");
+
+    use backbuffer_capture::nvenc_ffi::*;
+    assert_eq!(std::mem::size_of::<NV_ENC_CONFIG>(), 3584);
+    assert_eq!(std::mem::size_of::<NV_ENC_PRESET_CONFIG>(), 5128);
+    assert_eq!(std::mem::size_of::<NV_ENC_INITIALIZE_PARAMS>(), 1808);
+    assert_eq!(std::mem::size_of::<NV_ENC_PIC_PARAMS>(), 3360);
+    assert_eq!(std::mem::size_of::<NV_ENCODE_API_FUNCTION_LIST>(), 2552);
 }
 
 #[test]

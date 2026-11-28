@@ -89,6 +89,11 @@ pub fn clamp_sdr_white_level_nits(raw_level: u32) -> f32 {
     nits.clamp(80.0, 480.0)
 }
 
+pub fn probe_primary_display_info() -> (isize, bool, f32) {
+    let sdr_white_nits = query_sdr_white_level_nits(&[]);
+    (0, false, sdr_white_nits)
+}
+
 pub fn query_sdr_white_level_nits(_gdi_device_name: &[u16]) -> f32 {
     unsafe {
         let mut num_paths = 0u32;

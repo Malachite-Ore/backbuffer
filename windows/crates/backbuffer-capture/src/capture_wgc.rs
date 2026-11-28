@@ -13,6 +13,7 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
@@ -29,8 +30,6 @@ unsafe extern "system" {
 
 const IID_DIRECT3D_DXGI_INTERFACE_ACCESS: GUID =
     GUID::from_u128(0xA9B3D012_3DF2_4EE3_B8D1_8695F457D3C1);
-const IID_GRAPHICS_CAPTURE_ITEM_INTEROP: GUID =
-    GUID::from_u128(0x3628E81B_3CAC_4C60_B7F4_23CE0E0C3356);
 
 unsafe fn dxgi_interface_from_surface<T: Interface>(surface: &IInspectable) -> Result<T, CaptureError> {
     let mut access_ptr: *mut c_void = std::ptr::null_mut();
@@ -50,31 +49,6 @@ unsafe fn dxgi_interface_from_surface<T: Interface>(surface: &IInspectable) -> R
     let _access: IUnknown = unsafe { IUnknown::from_raw(access_ptr) };
     hr.ok()?;
     Ok(unsafe { T::from_raw(out) })
-}
-
-unsafe fn create_capture_item_for_window(hwnd: HWND) -> Result<GraphicsCaptureItem, CaptureError> {
-    let factory: IUnknown =
-        windows::core::factory::<GraphicsCaptureItem, IUnknown>()?;
-    let mut interop_ptr: *mut c_void = std::ptr::null_mut();
-    unsafe {
-        factory
-            .query(&IID_GRAPHICS_CAPTURE_ITEM_INTEROP, &mut interop_ptr)
-            .ok()?;
-    }
-    #[repr(C)]
-    struct Vtbl {
-        _base: [usize; 3],
-        create_for_window:
-            unsafe extern "system" fn(*mut c_void, HWND, *const GUID, *mut *mut c_void) -> HRESULT,
-    }
-    let vtbl = unsafe { &**(interop_ptr as *const *const Vtbl) };
-    let mut raw_item: *mut c_void = std::ptr::null_mut();
-    let hr = unsafe {
-        (vtbl.create_for_window)(interop_ptr, hwnd, &GraphicsCaptureItem::IID, &mut raw_item)
-    };
-    let _interop: IUnknown = unsafe { IUnknown::from_raw(interop_ptr) };
-    hr.ok()?;
-    Ok(unsafe { GraphicsCaptureItem::from_raw(raw_item) })
 }
 
 #[derive(Debug, Clone)]
@@ -150,14 +124,52 @@ unsafe impl Send for WgcCaptureSource {}
 
 impl WgcCaptureSource {
     pub fn for_window(gpu: &NvidiaGpuDevice, hwnd_raw: isize) -> Result<Self, CaptureError> {
-        let item = unsafe { create_capture_item_for_window(HWND(hwnd_raw as *mut _)) }?;
-        Self::from_item(gpu, item, CaptureSelectionStrategy::WgcExplicitWindow)
+        let interop: IGraphicsCaptureItemInterop =
+            windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem =
+            unsafe { interop.CreateForWindow(HWND(hwnd_raw as *mut _)) }?;
+        Self::from_item(gpu, item, CaptureSelectionStrategy::WgcExplicitWindow, false)
+    }
+
+    pub fn for_primary_monitor(
+        gpu: &NvidiaGpuDevice,
+        hmonitor_raw: isize,
+        is_hdr: bool,
+    ) -> Result<Self, CaptureError> {
+        let interop: IGraphicsCaptureItemInterop =
+            windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        #[repr(C)]
+        struct Vtbl {
+            _base: [usize; 3],
+            _create_for_window: usize,
+            create_for_monitor: unsafe extern "system" fn(
+                *mut c_void,
+                *mut c_void,
+                *const GUID,
+                *mut *mut c_void,
+            ) -> HRESULT,
+        }
+        let interop_ptr = interop.as_raw();
+        let vtbl = unsafe { &**(interop_ptr as *const *const Vtbl) };
+        let mut raw_item: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            (vtbl.create_for_monitor)(
+                interop_ptr,
+                hmonitor_raw as *mut c_void,
+                &GraphicsCaptureItem::IID,
+                &mut raw_item,
+            )
+            .ok()?;
+        }
+        let item: GraphicsCaptureItem = unsafe { GraphicsCaptureItem::from_raw(raw_item) };
+        Self::from_item(gpu, item, CaptureSelectionStrategy::WgcOptimusFallback, is_hdr)
     }
 
     fn from_item(
         gpu: &NvidiaGpuDevice,
         item: GraphicsCaptureItem,
         strategy: CaptureSelectionStrategy,
+        is_hdr: bool,
     ) -> Result<Self, CaptureError> {
         let dxgi_device: IDXGIDevice = gpu.device.cast()?;
         let mut raw_d3d: *mut c_void = std::ptr::null_mut();
@@ -170,9 +182,14 @@ impl WgcCaptureSource {
         let item_size = item.Size()?;
         let size = (item_size.Width.max(2) as u32, item_size.Height.max(2) as u32);
 
+        let pix_fmt = if is_hdr {
+            DirectXPixelFormat::R16G16B16A16Float
+        } else {
+            DirectXPixelFormat::B8G8R8A8UIntNormalized
+        };
         let frame_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &d3d_device,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            pix_fmt,
             2,
             item_size,
         )?;

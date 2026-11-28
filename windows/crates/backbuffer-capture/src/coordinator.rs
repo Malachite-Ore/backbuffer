@@ -73,9 +73,28 @@ impl CaptureCoordinator {
         let source_factory: Box<
             dyn FnMut(&CaptureTargetKind) -> Result<Box<dyn CaptureSource>, CaptureError> + Send,
         > = Box::new(move |target| match target {
-            CaptureTargetKind::FullDisplay => Ok(Box::new(
-                crate::capture_dxgi::DxgiDuplicationSource::new(&shared_gpu, 0)?,
-            )),
+            CaptureTargetKind::FullDisplay => {
+                if let Ok(dxgi) = crate::capture_dxgi::DxgiDuplicationSource::new(&shared_gpu, 0) {
+                    Ok(Box::new(dxgi))
+                } else {
+                    // Optimus fallback: primary monitor via WGC on the NVIDIA D3D11 device
+                    #[link(name = "user32")]
+                    unsafe extern "system" {
+                        fn MonitorFromPoint(pt: windows::Win32::Foundation::POINT, dwFlags: u32) -> isize;
+                    }
+                    let hmon = unsafe {
+                        MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, 1)
+                    };
+                    let (_, is_hdr, _) = crate::hdr_tonemap::probe_primary_display_info();
+                    Ok(Box::new(
+                        crate::capture_wgc::WgcCaptureSource::for_primary_monitor(
+                            &shared_gpu,
+                            hmon,
+                            is_hdr,
+                        )?,
+                    ))
+                }
+            }
             CaptureTargetKind::Window { hwnd_raw, .. } => Ok(Box::new(
                 crate::capture_wgc::WgcCaptureSource::for_window(&shared_gpu, *hwnd_raw)?,
             )),
@@ -173,6 +192,12 @@ impl CaptureCoordinator {
         let thread = thread::Builder::new()
             .name("backbuffer-coordinator".to_string())
             .spawn(move || {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(
+                        None,
+                        windows::Win32::System::Com::COINIT_MULTITHREADED,
+                    );
+                }
                 let mut processor = match FrameVideoProcessor::new(&gpu.device) {
                     Ok(p) => p,
                     Err(e) => {
@@ -211,7 +236,11 @@ impl CaptureCoordinator {
                                     stats_c.lock().state = EngineState::Paused;
                                 }
                             }
-                            CoordinatorCmd::RefreshHdr => {}
+                            CoordinatorCmd::RefreshHdr => {
+                                if let Some(ref mut s) = source {
+                                    s.refresh_hdr_metadata();
+                                }
+                            }
                         }
                     }
 
@@ -323,7 +352,13 @@ impl CaptureCoordinator {
                             continue;
                         }
                         Err(CaptureError::AccessLost) => {
-                            source = source_factory(&target).ok();
+                            match source_factory(&target) {
+                                Ok(new_src) => source = Some(new_src),
+                                Err(e) => {
+                                    source = None;
+                                    stats_c.lock().state = EngineState::Error(e.to_string());
+                                }
+                            }
                             continue;
                         }
                         Err(_) => {
@@ -379,6 +414,28 @@ impl CaptureCoordinator {
 
     pub fn notify_display_change(&self) {
         let _ = self.cmd_tx.send(CoordinatorCmd::RefreshHdr);
+    }
+
+    pub fn save_clip_async(&self, output_dir: PathBuf) {
+        let snap = self.sink.snapshot();
+        let s = self.settings.lock().clone();
+        let (w, h) = *self.active_dst_size.lock();
+        let (v_bps, a_bps) = bitrate_pair(s.quality, s.cap, s.fps, Some((w, h)));
+        let cfg = MuxConfig {
+            width: w,
+            height: h,
+            fps: s.fps.as_u32(),
+            codec: s.codec,
+            video_bitrate_bps: v_bps,
+            audio_bitrate_bps: a_bps,
+        };
+        std::thread::Builder::new()
+            .name("backbuffer-save-clip".to_string())
+            .spawn(move || {
+                let out_path = output_dir.join(default_clip_filename());
+                let _ = mux_snapshot_to_mp4(&snap, &out_path, &cfg);
+            })
+            .ok();
     }
 
     pub fn save_clip(&self, output_dir: &std::path::Path) -> Result<PathBuf, CaptureError> {

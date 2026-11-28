@@ -97,10 +97,10 @@ impl NvencEncoder {
             ..Default::default()
         };
         preset_cfg.presetCfg.version =
-            nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 7);
+            nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 8);
 
         if let Some(get_preset_ex) = api.fns.nvEncGetEncodePresetConfigEx {
-            let _ = unsafe {
+            let st = unsafe {
                 get_preset_ex(
                     encoder,
                     encode_guid,
@@ -109,10 +109,32 @@ impl NvencEncoder {
                     &mut preset_cfg,
                 )
             };
+            if st != NV_ENC_SUCCESS {
+                let err_str = api
+                    .fns
+                    .nvEncGetLastErrorString
+                    .map(|f| unsafe {
+                        let p = f(encoder);
+                        if p.is_null() {
+                            String::new()
+                        } else {
+                            std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+                        }
+                    })
+                    .unwrap_or_default();
+                if let Some(destroy) = api.fns.nvEncDestroyEncoder {
+                    unsafe {
+                        destroy(encoder);
+                    }
+                }
+                return Err(CaptureError::Nvenc(format!(
+                    "nvEncGetEncodePresetConfigEx failed: {st} ({err_str})"
+                )));
+            }
         }
 
         let mut enc_cfg = preset_cfg.presetCfg;
-        enc_cfg.version = nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 7);
+        enc_cfg.version = nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 8);
         enc_cfg.gopLength = config.fps.max(1);
         enc_cfg.frameIntervalP = 1; // 0 B-frames
         enc_cfg.rcParams.version =

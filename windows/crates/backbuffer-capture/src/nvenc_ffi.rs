@@ -38,11 +38,8 @@ pub const NV_ENC_PIC_FLAG_FORCEIDR: u32 = 1 << 1;
 pub const NV_ENC_PIC_FLAG_EOS: u32 = 1 << 3;
 pub const NV_ENC_TUNING_INFO_LOW_LATENCY: u32 = 2;
 
-// H.264 Codec GUID: {6BC82762-4E63-4CA4-AA85-1E50F321F6BF}
 pub const NV_ENC_CODEC_H264_GUID: GUID = GUID::from_u128(0x6BC82762_4E63_4CA4_AA85_1E50F321F6BF);
-// HEVC Codec GUID: {790CDC88-4522-4D7B-9425-BDA9975F7603}
 pub const NV_ENC_CODEC_HEVC_GUID: GUID = GUID::from_u128(0x790CDC88_4522_4D7B_9425_BDA9975F7603);
-// P3 Preset GUID: {36850110-3A07-441F-94D5-3670631F91F6}
 pub const NV_ENC_PRESET_P3_GUID: GUID = GUID::from_u128(0x36850110_3A07_441F_94D5_3670631F91F6);
 
 #[repr(C)]
@@ -54,25 +51,10 @@ pub struct NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
     pub reserved: *mut c_void,
     pub apiVersion: u32,
     pub reserved1: [u32; 253],
-    pub reserved2: [*mut c_void; 64],
+    pub reserved2: [*mut c_void; 63],
 }
 
 impl Default for NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
-    fn default() -> Self {
-        unsafe { std::mem::zeroed() }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct NV_ENC_PRESET_CONFIG {
-    pub version: u32,
-    pub presetCfg: NV_ENC_CONFIG,
-    pub reserved1: [u32; 255],
-    pub reserved2: [*mut c_void; 64],
-}
-
-impl Default for NV_ENC_PRESET_CONFIG {
     fn default() -> Self {
         unsafe { std::mem::zeroed() }
     }
@@ -127,12 +109,28 @@ pub struct NV_ENC_CONFIG {
     pub frameFieldMode: u32,
     pub mvPrecision: u32,
     pub rcParams: NV_ENC_RC_PARAMS,
-    pub encodeCodecConfig: [u32; 320],
-    pub reserved: [u32; 278],
+    pub encodeCodecConfig: [u64; 224],
+    pub reserved: [u32; 280],
     pub reserved2: [*mut c_void; 64],
 }
 
 impl Default for NV_ENC_CONFIG {
+    fn default() -> Self {
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NV_ENC_PRESET_CONFIG {
+    pub version: u32,
+    pub _pad: u32,
+    pub presetCfg: NV_ENC_CONFIG,
+    pub reserved1: [u32; 255],
+    pub reserved2: [*mut c_void; 64],
+}
+
+impl Default for NV_ENC_PRESET_CONFIG {
     fn default() -> Self {
         unsafe { std::mem::zeroed() }
     }
@@ -152,24 +150,18 @@ pub struct NV_ENC_INITIALIZE_PARAMS {
     pub frameRateDen: u32,
     pub enableEncodeAsync: u32,
     pub enablePTD: u32,
-    pub reportSliceOffsets: u32,
-    pub enableSubFrameWrite: u32,
-    pub enableExternalMEHints: u32,
-    pub enableMEOnlyMode: u32,
-    pub enableWeightedPrediction: u32,
-    pub enableOutputInVidmem: u32,
-    pub reservedBitFields: u32,
+    pub bitfields: u32,
     pub privDataSize: u32,
     pub privData: *mut c_void,
     pub encodeConfig: *mut NV_ENC_CONFIG,
     pub maxEncodeWidth: u32,
     pub maxEncodeHeight: u32,
-    pub maxMEHintCountsPerBlock: [u32; 2],
+    pub maxMEHintCountsPerBlock: [u32; 8],
     pub tuningInfo: u32,
     pub bufferFormat: u32,
     pub numStateBuffers: u32,
     pub outputStatsLevel: u32,
-    pub reserved: [u32; 284],
+    pub reserved: [u32; 285],
     pub reserved2: [*mut c_void; 64],
 }
 
@@ -193,7 +185,6 @@ pub struct NV_ENC_REGISTER_RESOURCE {
     pub bufferFormat: u32,
     pub bufferUsage: u32,
     pub pInputFencePoint: *mut c_void,
-    pub pOutputFencePoint: *mut c_void,
     pub reserved1: [u32; 247],
     pub reserved2: [*mut c_void; 61],
 }
@@ -259,7 +250,7 @@ pub struct NV_ENC_PIC_PARAMS {
     pub bufferFmt: u32,
     pub pictureStruct: u32,
     pub pictureType: u32,
-    pub codecPicParams: [u32; 256],
+    pub codecPicParams: [u64; 194],
     pub meHintCountsPerBlock: [u32; 2],
     pub meExternalHints: *mut c_void,
     pub reserved1: [u32; 6],
@@ -269,8 +260,10 @@ pub struct NV_ENC_PIC_PARAMS {
     pub reservedBitFields: u32,
     pub meHintRefPicDist: [u16; 2],
     pub alphaBuffer: *mut c_void,
-    pub reserved3: [u32; 286],
-    pub reserved4: [*mut c_void; 60],
+    pub meExternalSbHints: *mut c_void,
+    pub meSbHintsCount: u32,
+    pub reserved3: [u32; 291],
+    pub reserved4: [*mut c_void; 58],
 }
 
 impl Default for NV_ENC_PIC_PARAMS {
@@ -372,7 +365,7 @@ pub struct NV_ENCODE_API_FUNCTION_LIST {
     pub nvEncSetIOCudaStreams: Option<unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> u32>,
     pub nvEncGetEncodePresetConfigEx: Option<unsafe extern "system" fn(*mut c_void, GUID, GUID, u32, *mut NV_ENC_PRESET_CONFIG) -> u32>,
     pub nvEncGetSequenceParamEx: Option<unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *mut u32) -> u32>,
-    pub reserved2: [*mut c_void; 279],
+    pub reserved2: [*mut c_void; 278],
 }
 
 impl Default for NV_ENCODE_API_FUNCTION_LIST {
@@ -380,6 +373,14 @@ impl Default for NV_ENCODE_API_FUNCTION_LIST {
         unsafe { std::mem::zeroed() }
     }
 }
+
+// Compile-time NVENC 12.0 ABI size assertions
+const _: () = assert!(std::mem::size_of::<NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS>() == 1544);
+const _: () = assert!(std::mem::size_of::<NV_ENC_REGISTER_RESOURCE>() == 1536);
+const _: () = assert!(std::mem::size_of::<NV_ENC_MAP_INPUT_RESOURCE>() == 1544);
+const _: () = assert!(std::mem::size_of::<NV_ENC_CREATE_BITSTREAM_BUFFER>() == 776);
+const _: () = assert!(std::mem::size_of::<NV_ENC_LOCK_BITSTREAM>() == 1544);
+const _: () = assert!(std::mem::size_of::<NV_ENC_SEQUENCE_PARAM_PAYLOAD>() == 1544);
 
 pub struct NvencApi {
     module: HMODULE,

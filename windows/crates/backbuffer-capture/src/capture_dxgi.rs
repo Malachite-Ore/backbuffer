@@ -46,6 +46,7 @@ pub trait CaptureSource: Send {
     fn is_closed(&self) -> bool;
     fn strategy(&self) -> CaptureSelectionStrategy;
     fn source_size(&self) -> (u32, u32);
+    fn refresh_hdr_metadata(&mut self) {}
 }
 
 pub struct DxgiDuplicationSource {

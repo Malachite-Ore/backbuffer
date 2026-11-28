@@ -183,15 +183,87 @@ fn coordinator_cfr_keepalive_and_window_close_to_idle_and_access_lost_recovery()
 #[test]
 #[ignore = "requires NVIDIA GPU and live desktop"]
 fn coordinator_live_save_roundtrip() {
+    use windows::Win32::Media::MediaFoundation::{
+        IMFSourceReader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+        MF_VERSION, MFCreateSourceReaderFromURL, MFShutdown, MFStartup,
+    };
+    use windows::core::HSTRING;
+
     let coord = CaptureCoordinator::start(CaptureSettings::default()).expect("start");
-    std::thread::sleep(Duration::from_secs(8));
-    if coord.stats().ram_bytes == 0 {
-        eprintln!("Skipping save_clip check: DxgiDuplicationSource unavailable on Optimus/headless adapter");
-        return;
-    }
+    std::thread::sleep(Duration::from_secs(5));
+    let stats = coord.stats();
+    assert!(stats.ram_bytes > 0, "expected ram_bytes > 0, got 0");
+    assert!(
+        stats.buffered_seconds >= 3.0,
+        "expected buffered_seconds >= 3.0, got {}",
+        stats.buffered_seconds
+    );
+
     let out_dir = std::env::temp_dir().join("backbuffer_coord_live");
     std::fs::create_dir_all(&out_dir).unwrap();
     let mp4 = coord.save_clip(&out_dir).expect("save_clip");
     assert!(mp4.exists());
+
+    unsafe {
+        MFStartup(MF_VERSION, 0).expect("MFStartup");
+        let (v_frames, a_samples) = {
+            let url = HSTRING::from(mp4.to_string_lossy().as_ref());
+            let reader: IMFSourceReader =
+                MFCreateSourceReaderFromURL(&url, None).expect("MFCreateSourceReaderFromURL");
+            let mut v = 0usize;
+            loop {
+                let mut flags = 0u32;
+                let mut sample = None;
+                if reader
+                    .ReadSample(
+                        MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        None,
+                        Some(&mut sample),
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+                if sample.is_some() {
+                    v += 1;
+                }
+                if (flags & 0x2) != 0 || sample.is_none() {
+                    break;
+                }
+            }
+            let mut a = 0usize;
+            loop {
+                let mut flags = 0u32;
+                let mut sample = None;
+                if reader
+                    .ReadSample(
+                        MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        None,
+                        Some(&mut sample),
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+                if sample.is_some() {
+                    a += 1;
+                    break;
+                }
+                if (flags & 0x2) != 0 || sample.is_none() {
+                    break;
+                }
+            }
+            (v, a)
+        };
+        let _ = MFShutdown();
+        assert!(v_frames >= 100, "expected >= 100 video frames, got {v_frames}");
+        assert!(a_samples >= 1, "expected >= 1 audio sample, got {a_samples}");
+    }
     let _ = std::fs::remove_file(&mp4);
 }
