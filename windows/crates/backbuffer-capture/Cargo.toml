@@ -1,0 +1,10 @@
+[package]
+name = "backbuffer-capture"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+backbuffer-core = { path = "../backbuffer-core" }
+windows = { workspace = true }
+parking_lot = { workspace = true }
+thiserror = { workspace = true }
