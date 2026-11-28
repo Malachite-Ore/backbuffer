@@ -38,8 +38,32 @@ fn bitrate_parity_matches_macos_matrix() {
         (4_500_000, 128_000)
     );
     assert_eq!(
+        bitrate_pair(QualityPreset::Compact, ResolutionCap::P720, CaptureFps::Fps60, None),
+        (2_000_000, 128_000)
+    );
+    assert_eq!(
+        bitrate_pair(QualityPreset::Balanced, ResolutionCap::Native, CaptureFps::Fps60, None),
+        (7_000_000, 160_000)
+    );
+    assert_eq!(
+        bitrate_pair(QualityPreset::High, ResolutionCap::P720, CaptureFps::Fps60, None),
+        (6_500_000, 160_000)
+    );
+    assert_eq!(
+        bitrate_pair(QualityPreset::High, ResolutionCap::P1080, CaptureFps::Fps60, None),
+        (10_000_000, 160_000)
+    );
+    assert_eq!(
         bitrate_pair(QualityPreset::PostMaster, ResolutionCap::P720, CaptureFps::Fps60, None),
-        (25_000_000, 192_000)
+        (12_000_000, 192_000)
+    );
+    assert_eq!(
+        bitrate_pair(QualityPreset::PostMaster, ResolutionCap::P1080, CaptureFps::Fps60, None),
+        (20_000_000, 192_000)
+    );
+    assert_eq!(
+        bitrate_pair(QualityPreset::PostMaster, ResolutionCap::Native, CaptureFps::Fps60, None),
+        (30_000_000, 192_000)
     );
 }
 

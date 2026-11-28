@@ -102,9 +102,8 @@ unsafe fn mux_inner(
     let video_stream_idx = writer.AddStream(&video_out)?;
     writer.SetInputMediaType(video_stream_idx, &video_out, None)?;
 
-    // Audio output type (AAC) + input type (48kHz stereo 16-bit PCM)
-    let has_audio = !snapshot.audio.is_empty();
-    let audio_stream_idx = if has_audio {
+    // Audio output type (AAC) + input type (48kHz stereo 16-bit PCM) — always present
+    let audio_stream_idx = {
         let audio_out: IMFMediaType = MFCreateMediaType()?;
         audio_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
         audio_out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
@@ -127,8 +126,6 @@ unsafe fn mux_inner(
         audio_in.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 48_000 * 4)?;
         writer.SetInputMediaType(idx, &audio_in, None)?;
         Some(idx)
-    } else {
-        None
     };
 
     writer.BeginWriting()?;

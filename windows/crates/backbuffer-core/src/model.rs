@@ -165,21 +165,21 @@ pub fn bitrate_pair(
     };
 
     let base_video_bps: f64 = match (quality, cap) {
-        (QualityPreset::Compact, ResolutionCap::P720) => 1_800_000.0,
+        (QualityPreset::Compact, ResolutionCap::P720) => 2_000_000.0,
         (QualityPreset::Compact, ResolutionCap::P1080) => 3_000_000.0,
         (QualityPreset::Compact, ResolutionCap::Native) => 4_500_000.0,
 
-        (QualityPreset::Balanced, ResolutionCap::P720) => 2_500_000.0,
+        (QualityPreset::Balanced, ResolutionCap::P720) => 3_000_000.0,
         (QualityPreset::Balanced, ResolutionCap::P1080) => 4_500_000.0,
-        (QualityPreset::Balanced, ResolutionCap::Native) => 8_000_000.0,
+        (QualityPreset::Balanced, ResolutionCap::Native) => 7_000_000.0,
 
-        (QualityPreset::High, ResolutionCap::P720) => 5_000_000.0,
-        (QualityPreset::High, ResolutionCap::P1080) => 8_000_000.0,
+        (QualityPreset::High, ResolutionCap::P720) => 6_500_000.0,
+        (QualityPreset::High, ResolutionCap::P1080) => 10_000_000.0,
         (QualityPreset::High, ResolutionCap::Native) => 15_000_000.0,
 
-        (QualityPreset::PostMaster, ResolutionCap::P720) => 25_000_000.0,
-        (QualityPreset::PostMaster, ResolutionCap::P1080) => 35_000_000.0,
-        (QualityPreset::PostMaster, ResolutionCap::Native) => 45_000_000.0,
+        (QualityPreset::PostMaster, ResolutionCap::P720) => 12_000_000.0,
+        (QualityPreset::PostMaster, ResolutionCap::P1080) => 20_000_000.0,
+        (QualityPreset::PostMaster, ResolutionCap::Native) => 30_000_000.0,
     };
 
     let native_hi_res_multiplier = match (cap, quality, target_size) {
