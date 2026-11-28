@@ -25,6 +25,19 @@ pub const fn nv_enc_struct_version(api_major: u32, api_minor: u32, struct_ver: u
 
 pub const NVENCAPI_VERSION: u32 = nvenc_api_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION);
 
+pub const NV_ENC_PRESET_CONFIG_VER: u32 = nv_enc_struct_version(12, 0, 4) | (1 << 31);
+pub const NV_ENC_CONFIG_VER: u32 = nv_enc_struct_version(12, 0, 8) | (1 << 31);
+pub const NV_ENC_RC_PARAMS_VER: u32 = nv_enc_struct_version(12, 0, 1);
+pub const NV_ENC_INITIALIZE_PARAMS_VER: u32 = nv_enc_struct_version(12, 0, 5) | (1 << 31);
+pub const NV_ENC_REGISTER_RESOURCE_VER: u32 = nv_enc_struct_version(12, 0, 4);
+pub const NV_ENC_MAP_INPUT_RESOURCE_VER: u32 = nv_enc_struct_version(12, 0, 4);
+pub const NV_ENC_CREATE_BITSTREAM_BUFFER_VER: u32 = nv_enc_struct_version(12, 0, 1);
+pub const NV_ENC_PIC_PARAMS_VER: u32 = nv_enc_struct_version(12, 0, 6) | (1 << 31);
+pub const NV_ENC_LOCK_BITSTREAM_VER: u32 = nv_enc_struct_version(12, 0, 2);
+pub const NV_ENC_SEQUENCE_PARAM_PAYLOAD_VER: u32 = nv_enc_struct_version(12, 0, 1);
+pub const NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER: u32 = nv_enc_struct_version(12, 0, 1);
+pub const NV_ENCODE_API_FUNCTION_LIST_VER: u32 = nv_enc_struct_version(12, 0, 2);
+
 pub const NV_ENC_SUCCESS: u32 = 0;
 pub const NV_ENC_ERR_NEED_MORE_INPUT: u32 = 17;
 
@@ -51,7 +64,7 @@ pub struct NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
     pub reserved: *mut c_void,
     pub apiVersion: u32,
     pub reserved1: [u32; 253],
-    pub reserved2: [*mut c_void; 63],
+    pub reserved2: [*mut c_void; 64],
 }
 
 impl Default for NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
@@ -88,14 +101,16 @@ pub struct NV_ENC_RC_PARAMS {
     pub targetQualityLSB: u8,
     pub lookaheadDepth: u16,
     pub lowDelayKeyFrameScale: u8,
-    pub yuvBitDepthIdx: u8,
-    pub qpMapMode: u8,
-    pub multiPass: u8,
-    pub alphaLayerBitrateRatio: u8,
+    pub yDcQPIndexOffset: i8,
+    pub uDcQPIndexOffset: i8,
+    pub vDcQPIndexOffset: i8,
+    pub qpMapMode: u32,
+    pub multiPass: u32,
+    pub alphaLayerBitrateRatio: u32,
     pub cbQPIndexOffset: i8,
     pub crQPIndexOffset: i8,
     pub reserved2: u16,
-    pub reserved: [u32; 3],
+    pub reserved: [u32; 4],
 }
 
 #[repr(C)]
@@ -110,7 +125,7 @@ pub struct NV_ENC_CONFIG {
     pub mvPrecision: u32,
     pub rcParams: NV_ENC_RC_PARAMS,
     pub encodeCodecConfig: [u64; 224],
-    pub reserved: [u32; 280],
+    pub reserved: [u32; 278],
     pub reserved2: [*mut c_void; 64],
 }
 
@@ -124,7 +139,6 @@ impl Default for NV_ENC_CONFIG {
 #[derive(Clone, Copy)]
 pub struct NV_ENC_PRESET_CONFIG {
     pub version: u32,
-    pub _pad: u32,
     pub presetCfg: NV_ENC_CONFIG,
     pub reserved1: [u32; 255],
     pub reserved2: [*mut c_void; 64],
@@ -159,9 +173,7 @@ pub struct NV_ENC_INITIALIZE_PARAMS {
     pub maxMEHintCountsPerBlock: [u32; 8],
     pub tuningInfo: u32,
     pub bufferFormat: u32,
-    pub numStateBuffers: u32,
-    pub outputStatsLevel: u32,
-    pub reserved: [u32; 285],
+    pub reserved: [u32; 287],
     pub reserved2: [*mut c_void; 64],
 }
 
@@ -251,7 +263,7 @@ pub struct NV_ENC_PIC_PARAMS {
     pub pictureStruct: u32,
     pub pictureType: u32,
     pub codecPicParams: [u64; 194],
-    pub meHintCountsPerBlock: [u32; 2],
+    pub meHintCountsPerBlock: [u32; 8],
     pub meExternalHints: *mut c_void,
     pub reserved1: [u32; 6],
     pub reserved2: [*mut c_void; 2],
@@ -262,7 +274,7 @@ pub struct NV_ENC_PIC_PARAMS {
     pub alphaBuffer: *mut c_void,
     pub meExternalSbHints: *mut c_void,
     pub meSbHintsCount: u32,
-    pub reserved3: [u32; 291],
+    pub reserved3: [u32; 285],
     pub reserved4: [*mut c_void; 58],
 }
 
@@ -358,6 +370,7 @@ pub struct NV_ENCODE_API_FUNCTION_LIST {
     pub nvEncRegisterResource: Option<unsafe extern "system" fn(*mut c_void, *mut NV_ENC_REGISTER_RESOURCE) -> u32>,
     pub nvEncUnregisterResource: Option<unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32>,
     pub nvEncReconfigureEncoder: Option<unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32>,
+    pub reserved1: *mut c_void,
     pub nvEncCreateMVBuffer: Option<unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32>,
     pub nvEncDestroyMVBuffer: Option<unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32>,
     pub nvEncRunMotionEstimationOnly: Option<unsafe extern "system" fn(*mut c_void, *mut c_void) -> u32>,
@@ -365,7 +378,7 @@ pub struct NV_ENCODE_API_FUNCTION_LIST {
     pub nvEncSetIOCudaStreams: Option<unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> u32>,
     pub nvEncGetEncodePresetConfigEx: Option<unsafe extern "system" fn(*mut c_void, GUID, GUID, u32, *mut NV_ENC_PRESET_CONFIG) -> u32>,
     pub nvEncGetSequenceParamEx: Option<unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *mut u32) -> u32>,
-    pub reserved2: [*mut c_void; 278],
+    pub reserved2: [*mut c_void; 277],
 }
 
 impl Default for NV_ENCODE_API_FUNCTION_LIST {
@@ -374,13 +387,39 @@ impl Default for NV_ENCODE_API_FUNCTION_LIST {
     }
 }
 
-// Compile-time NVENC 12.0 ABI size assertions
-const _: () = assert!(std::mem::size_of::<NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS>() == 1544);
+// Compile-time NVENC 12.0 ABI size & offset assertions
+const _: () = assert!(std::mem::size_of::<NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS>() == 1552);
+const _: () = assert!(std::mem::size_of::<NV_ENC_RC_PARAMS>() == 128);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_RC_PARAMS, qpMapMode) == 96);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_RC_PARAMS, multiPass) == 100);
+const _: () = assert!(std::mem::size_of::<NV_ENC_CONFIG>() == 3584);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_CONFIG, rcParams) == 40);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_CONFIG, encodeCodecConfig) == 168);
+const _: () = assert!(std::mem::size_of::<NV_ENC_PRESET_CONFIG>() == 5128);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_PRESET_CONFIG, presetCfg) == 8);
+const _: () = assert!(std::mem::size_of::<NV_ENC_INITIALIZE_PARAMS>() == 1808);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_INITIALIZE_PARAMS, encodeConfig) == 88);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_INITIALIZE_PARAMS, maxEncodeWidth) == 96);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_INITIALIZE_PARAMS, tuningInfo) == 136);
 const _: () = assert!(std::mem::size_of::<NV_ENC_REGISTER_RESOURCE>() == 1536);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_REGISTER_RESOURCE, registeredResource) == 32);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_REGISTER_RESOURCE, bufferFormat) == 40);
 const _: () = assert!(std::mem::size_of::<NV_ENC_MAP_INPUT_RESOURCE>() == 1544);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_MAP_INPUT_RESOURCE, mappedResource) == 24);
 const _: () = assert!(std::mem::size_of::<NV_ENC_CREATE_BITSTREAM_BUFFER>() == 776);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_CREATE_BITSTREAM_BUFFER, bitstreamBuffer) == 16);
+const _: () = assert!(std::mem::size_of::<NV_ENC_PIC_PARAMS>() == 3360);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_PIC_PARAMS, codecPicParams) == 80);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_PIC_PARAMS, alphaBuffer) == 1736);
 const _: () = assert!(std::mem::size_of::<NV_ENC_LOCK_BITSTREAM>() == 1544);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_LOCK_BITSTREAM, bitstreamSizeInBytes) == 36);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_LOCK_BITSTREAM, outputTimeStamp) == 40);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_LOCK_BITSTREAM, bitstreamBufferPtr) == 56);
+const _: () = assert!(std::mem::offset_of!(NV_ENC_LOCK_BITSTREAM, pictureType) == 64);
 const _: () = assert!(std::mem::size_of::<NV_ENC_SEQUENCE_PARAM_PAYLOAD>() == 1544);
+const _: () = assert!(std::mem::size_of::<NV_ENCODE_API_FUNCTION_LIST>() == 2552);
+const _: () = assert!(std::mem::offset_of!(NV_ENCODE_API_FUNCTION_LIST, nvEncOpenEncodeSessionEx) == 240);
+const _: () = assert!(std::mem::offset_of!(NV_ENCODE_API_FUNCTION_LIST, nvEncGetEncodePresetConfigEx) == 320);
 
 pub struct NvencApi {
     module: HMODULE,
@@ -442,7 +481,7 @@ impl NvencApi {
             unsafe { std::mem::transmute(create_proc) };
 
         let mut fns = NV_ENCODE_API_FUNCTION_LIST {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 2),
+            version: NV_ENCODE_API_FUNCTION_LIST_VER,
             ..Default::default()
         };
         let status = unsafe { create_instance(&mut fns) };

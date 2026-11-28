@@ -228,7 +228,7 @@ fn run_wasapi_loop(
             } else {
                 let byte_len = num_frames as usize * channels as usize * (bits as usize / 8);
                 let bytes = unsafe { std::slice::from_raw_parts(data_ptr, byte_len) };
-                let stereo = convert_to_stereo_i16(bytes, fmt, channels as usize, true);
+                let stereo = convert_to_stereo_i16(bytes, fmt, channels as usize, false);
                 if sample_rate == 48_000 {
                     stereo
                 } else {

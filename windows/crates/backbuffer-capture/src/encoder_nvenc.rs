@@ -93,11 +93,11 @@ impl NvencEncoder {
         };
 
         let mut preset_cfg = NV_ENC_PRESET_CONFIG {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 4),
+            version: crate::nvenc_ffi::NV_ENC_PRESET_CONFIG_VER,
             ..Default::default()
         };
-        preset_cfg.presetCfg.version =
-            nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 8);
+        preset_cfg.presetCfg.version = crate::nvenc_ffi::NV_ENC_CONFIG_VER;
+        preset_cfg.presetCfg.rcParams.version = crate::nvenc_ffi::NV_ENC_RC_PARAMS_VER;
 
         if let Some(get_preset_ex) = api.fns.nvEncGetEncodePresetConfigEx {
             let st = unsafe {
@@ -134,17 +134,16 @@ impl NvencEncoder {
         }
 
         let mut enc_cfg = preset_cfg.presetCfg;
-        enc_cfg.version = nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 8);
+        enc_cfg.version = crate::nvenc_ffi::NV_ENC_CONFIG_VER;
         enc_cfg.gopLength = config.fps.max(1);
         enc_cfg.frameIntervalP = 1; // 0 B-frames
-        enc_cfg.rcParams.version =
-            nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 1);
+        enc_cfg.rcParams.version = crate::nvenc_ffi::NV_ENC_RC_PARAMS_VER;
         enc_cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_VBR;
         enc_cfg.rcParams.averageBitRate = config.bitrate_bps;
         enc_cfg.rcParams.maxBitRate = ((config.bitrate_bps as f64) * 1.15) as u32;
 
         let mut init_params = NV_ENC_INITIALIZE_PARAMS {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 5),
+            version: crate::nvenc_ffi::NV_ENC_INITIALIZE_PARAMS_VER,
             encodeGUID: encode_guid,
             presetGUID: NV_ENC_PRESET_P3_GUID,
             encodeWidth: config.width,
@@ -244,7 +243,7 @@ impl NvencEncoder {
         let texture = texture.unwrap();
 
         let mut reg = NV_ENC_REGISTER_RESOURCE {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 3),
+            version: crate::nvenc_ffi::NV_ENC_REGISTER_RESOURCE_VER,
             resourceType: NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX,
             width: config.width,
             height: config.height,
@@ -315,7 +314,7 @@ impl VideoEncoder for NvencEncoder {
         }
 
         let mut pic = NV_ENC_PIC_PARAMS {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 4),
+            version: crate::nvenc_ffi::NV_ENC_PIC_PARAMS_VER,
             inputWidth: self.config.width,
             inputHeight: self.config.height,
             encodePicFlags: if force_idr { NV_ENC_PIC_FLAG_FORCEIDR } else { 0 },
@@ -349,7 +348,7 @@ impl VideoEncoder for NvencEncoder {
         }
 
         let mut lock = NV_ENC_LOCK_BITSTREAM {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 1),
+            version: crate::nvenc_ffi::NV_ENC_LOCK_BITSTREAM_VER,
             outputBitstream: slot.bitstream_buffer,
             ..Default::default()
         };
@@ -403,7 +402,7 @@ impl VideoEncoder for NvencEncoder {
 
     fn flush(&mut self) -> Result<Vec<EncodedVideoPacket>, CaptureError> {
         let mut pic = NV_ENC_PIC_PARAMS {
-            version: nv_enc_struct_version(NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION, 4),
+            version: crate::nvenc_ffi::NV_ENC_PIC_PARAMS_VER,
             encodePicFlags: NV_ENC_PIC_FLAG_EOS,
             ..Default::default()
         };
