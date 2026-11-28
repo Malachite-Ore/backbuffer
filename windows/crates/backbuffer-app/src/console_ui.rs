@@ -107,7 +107,7 @@ pub fn draw_console_ui(ui: &mut Ui, state: &mut ConsoleUiState) {
         // Top Bar: Brand + Quit
         ui.horizontal(|ui| {
             ui.label(RichText::new("BACKBUFFER").size(18.0).strong().color(AMBER));
-            ui.label(RichText::new("WINDOWS CORE ENGINE").size(12.0).color(TEXT_MUTED));
+            ui.label(RichText::new("WINDOWS CORE ENGINE · v0.1.0-beta.1").size(12.0).color(TEXT_MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Quit").clicked() {
                     state.actions.push(ConsoleAction::Quit);

@@ -72,5 +72,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          name: Backbuffer Windows Core Engine (${{ github.ref_name }})
+          prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
+          body: |
+            Portable single-file Windows 10 (1903+) / Windows 11 beta (`Backbuffer-Windows-x64.exe`, no installer required).
+
+            - **GPU requirement:** NVIDIA GPU with NVENC (`GTX 10` / `RTX` series). Intel & AMD iGPU support is queued next.
+            - **Default hotkey:** `Ctrl+Shift+S` saves the buffered clip to `%USERPROFILE%\Videos\Backbuffer\Masters\`.
+            - **Unsigned beta:** Windows SmartScreen may show a warning on first launch — click **More info** -> **Run anyway**.
+            - **Coming next:** Intel/AMD iGPU encoder, Clip Library & Filmstrip Trimmer, and Start/Stop Continuous Recording Mode.
           files: windows-dist/Backbuffer-Windows-x64.exe
           generate_release_notes: true
