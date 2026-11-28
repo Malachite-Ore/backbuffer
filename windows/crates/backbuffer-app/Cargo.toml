@@ -1,0 +1,16 @@
+[package]
+name = "backbuffer-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+backbuffer-core = { path = "../backbuffer-core" }
+backbuffer-capture = { path = "../backbuffer-capture" }
+windows = { workspace = true, features = [
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_Security",
+    "Win32_Graphics_Gdi",
+] }
+egui = { workspace = true }
+parking_lot = { workspace = true }
