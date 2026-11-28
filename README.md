@@ -1,6 +1,6 @@
 # Backbuffer
 
-An instant replay gameplay clipper for macOS 13.0 Ventura or later (Intel and Apple Silicon `arm64`).
+An instant replay gameplay clipper for macOS 13.0 Ventura or later (Intel and Apple Silicon `arm64`), plus a native Windows 10/11 (x64) Core Engine in `windows/`.
 
 Backbuffer runs in the background and holds recent gameplay video and audio in a bounded RAM ring buffer using `ScreenCaptureKit` and `VideoToolbox` hardware encoding (`HEVC` or `H.264`). Your SSD stays idle until you hit a hotkey to save. It is free and open source, adds no watermarks, and requires no account.
 
@@ -53,3 +53,15 @@ chmod +x scripts/package_app.sh
 ```
 
 The packaged app bundle and disk image are emitted to `dist/Backbuffer.app` and `dist/Backbuffer-Universal.dmg`.
+
+## Windows (Core Engine v1)
+
+The `windows/` Rust workspace (`backbuffer-core`, `backbuffer-capture`, `backbuffer-app`) implements the Windows 10/11 Core Engine as a standalone portable binary (`Backbuffer-Windows-x64.exe`). It uses Direct3D 11, DXGI Desktop Duplication (`DuplicateOutput1`) with an HDR-to-SDR BT.709 HLSL tone-mapping pass, Windows Graphics Capture for individual windows, direct `nvEncodeAPI64.dll` NVENC encoding (H.264 and HEVC), WASAPI loopback audio, and a zero-reencode Media Foundation `IMFSinkWriter` MP4 muxer.
+
+```powershell
+# Run headless unit and Media Foundation muxer tests
+cargo test --manifest-path windows/Cargo.toml --workspace
+
+# Build portable release binary
+cargo build --manifest-path windows/Cargo.toml --release -p backbuffer-app
+```
