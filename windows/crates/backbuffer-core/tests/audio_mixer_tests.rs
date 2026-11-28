@@ -64,10 +64,12 @@ fn canonicalize_audio_timeline_fills_100ms_hole_at_nonzero_base() {
     ];
 
     let out = canonicalize_audio_timeline(&chunks, base, base + 3 * ms100);
-    assert_eq!(out.len(), 3);
+    assert_eq!(out.len(), 7);
     assert_eq!(out[0].pts_hns, base);
-    assert_eq!(out[1].pts_hns, base + ms100);
-    assert_eq!(out[1].samples.len(), 4800 * 2);
-    assert!(out[1].samples.iter().all(|&s| s == 0));
-    assert_eq!(out[2].pts_hns, base + 2 * ms100);
+    for (i, silence_chunk) in out[1..6].iter().enumerate() {
+        assert_eq!(silence_chunk.pts_hns, base + ms100 + (i as i64) * 200_000);
+        assert_eq!(silence_chunk.samples.len(), 960 * 2);
+        assert!(silence_chunk.samples.iter().all(|&s| s == 0));
+    }
+    assert_eq!(out[6].pts_hns, base + 2 * ms100);
 }

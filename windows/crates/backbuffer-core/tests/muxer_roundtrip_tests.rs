@@ -83,13 +83,22 @@ fn muxer_empty_audio_still_writes_continuous_audio_stream() {
     let idr_annex_b = vec![0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21, 0xA0];
 
     let snap = ClipSnapshot {
-        video: vec![EncodedVideoPacket {
-            pts_hns: 0,
-            duration_hns: 500_000,
-            is_keyframe: true,
-            data: idr_annex_b,
-            sequence_header: Some(seq_header),
-        }],
+        video: vec![
+            EncodedVideoPacket {
+                pts_hns: 0,
+                duration_hns: 5_000_000,
+                is_keyframe: true,
+                data: idr_annex_b.clone(),
+                sequence_header: Some(seq_header),
+            },
+            EncodedVideoPacket {
+                pts_hns: 5_000_000,
+                duration_hns: 5_000_000,
+                is_keyframe: false,
+                data: idr_annex_b,
+                sequence_header: None,
+            },
+        ],
         audio: Vec::new(),
     };
 
@@ -110,12 +119,14 @@ fn muxer_empty_audio_still_writes_continuous_audio_stream() {
             let url = HSTRING::from(written.as_os_str());
             let reader =
                 MFCreateSourceReaderFromURL(&url, None).expect("IMFSourceReader should open MP4");
-            assert!(reader
-                .GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32)
-                .is_ok());
-            assert!(reader
-                .GetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32)
-                .is_ok());
+            let v_mt = reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0);
+            if let Err(ref e) = v_mt {
+                panic!("GetNativeMediaType(VIDEO) failed: 0x{:08X} ({:?})", e.code().0 as u32, e);
+            }
+            let a_mt = reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32, 0);
+            if let Err(ref e) = a_mt {
+                panic!("GetNativeMediaType(AUDIO) failed: 0x{:08X} ({:?})", e.code().0 as u32, e);
+            }
         }
         let _ = MFShutdown();
         if hr_co.is_ok() {

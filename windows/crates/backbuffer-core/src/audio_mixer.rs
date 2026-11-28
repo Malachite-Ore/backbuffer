@@ -152,8 +152,28 @@ fn hns_to_frames(hns: i64) -> i64 {
     (hns * SAMPLE_RATE + (HNS_PER_SEC / 2)) / HNS_PER_SEC
 }
 
+fn push_silence_sliced(
+    out: &mut Vec<PcmAudioChunk>,
+    start_pts_hns: i64,
+    cursor_frames: &mut i64,
+    total_gap_frames: i64,
+) {
+    const SLICE_FRAMES: i64 = 960; // 20 ms at 48 kHz
+    let mut rem = total_gap_frames;
+    while rem > 0 {
+        let n = rem.min(SLICE_FRAMES);
+        out.push(PcmAudioChunk {
+            pts_hns: start_pts_hns + frames_to_hns(*cursor_frames),
+            duration_hns: frames_to_hns(n),
+            samples: generate_silence(n as usize),
+        });
+        *cursor_frames += n;
+        rem -= n;
+    }
+}
+
 /// Produces a continuous 48 kHz stereo `i16` timeline covering `[start_pts_hns, end_pts_hns]`,
-/// filling gaps with silence, snapping ±8-frame drift, and trimming out-of-range samples.
+/// filling gaps with 20 ms (960-frame) silence chunks, snapping ±8-frame drift, and trimming out-of-range samples.
 pub fn canonicalize_audio_timeline(
     chunks: &[PcmAudioChunk],
     start_pts_hns: i64,
@@ -183,12 +203,7 @@ pub fn canonicalize_audio_timeline(
         if effective_start > cursor_frames {
             let gap_frames = (effective_start - cursor_frames).min(total_frames - cursor_frames);
             if gap_frames > 0 {
-                out.push(PcmAudioChunk {
-                    pts_hns: start_pts_hns + frames_to_hns(cursor_frames),
-                    duration_hns: frames_to_hns(gap_frames),
-                    samples: generate_silence(gap_frames as usize),
-                });
-                cursor_frames += gap_frames;
+                push_silence_sliced(&mut out, start_pts_hns, &mut cursor_frames, gap_frames);
             }
         }
 
@@ -211,11 +226,7 @@ pub fn canonicalize_audio_timeline(
 
     if cursor_frames < total_frames {
         let rem = total_frames - cursor_frames;
-        out.push(PcmAudioChunk {
-            pts_hns: start_pts_hns + frames_to_hns(cursor_frames),
-            duration_hns: frames_to_hns(rem),
-            samples: generate_silence(rem as usize),
-        });
+        push_silence_sliced(&mut out, start_pts_hns, &mut cursor_frames, rem);
     }
 
     out
