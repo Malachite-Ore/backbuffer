@@ -82,6 +82,7 @@ enum CaptureTarget: Identifiable, Hashable, @unchecked Sendable {
 enum CaptureState: Equatable, Sendable {
     case idle
     case buffering(secondsBuffered: Double, estimatedRAMBytes: Int64)
+    case reconnecting(attempt: Int, maxAttempts: Int)
     case paused
     case awaitingAllowedApps(allowedCount: Int)
     case permissionDenied
@@ -90,6 +91,15 @@ enum CaptureState: Equatable, Sendable {
     var isActivelyBuffering: Bool {
         if case .buffering = self { return true }
         return false
+    }
+
+    var isBufferingOrReconnecting: Bool {
+        switch self {
+        case .buffering, .reconnecting:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -185,13 +195,18 @@ private final class StreamPipelineRelay: NSObject, SCStreamOutput, SCStreamDeleg
 private final class CoordinatorTaskBag: @unchecked Sendable {
     var statsTask: Task<Void, Never>?
     var privacyRefreshTask: Task<Void, Never>?
+    var recoveryTask: Task<Void, Never>?
     var launchObserver: AnyObject?
     var terminateObserver: AnyObject?
+    var wakeObserver: AnyObject?
+    var screenParamsObserver: AnyObject?
     weak var workspaceNotificationCenter: NotificationCenter?
+    weak var defaultNotificationCenter: NotificationCenter?
 
     deinit {
         statsTask?.cancel()
         privacyRefreshTask?.cancel()
+        recoveryTask?.cancel()
         if let center = workspaceNotificationCenter {
             if let launchObserver {
                 center.removeObserver(launchObserver)
@@ -199,6 +214,12 @@ private final class CoordinatorTaskBag: @unchecked Sendable {
             if let terminateObserver {
                 center.removeObserver(terminateObserver)
             }
+            if let wakeObserver {
+                center.removeObserver(wakeObserver)
+            }
+        }
+        if let center = defaultNotificationCenter, let screenParamsObserver {
+            center.removeObserver(screenParamsObserver)
         }
     }
 }
@@ -219,6 +240,10 @@ final class CaptureCoordinator: ObservableObject {
     @Published private(set) var installLocationIssue: AppInstallLocationIssue = .none
     @Published private(set) var bundleReplacedOnDisk: Bool = false
     @Published private(set) var didPerformStaleTCCAutoReset: Bool = false
+
+    var hasSavableBuffer: Bool {
+        relay != nil
+    }
 
     private static let audioLogger = Logger(subsystem: "io.malachiteore.backbuffer", category: "AudioCapture")
 
@@ -618,6 +643,8 @@ final class CaptureCoordinator: ObservableObject {
     private func tearDownActivePipeline(clearLastTarget: Bool, preserveAwaitingState: Bool) async {
         audioRouteMonitor.stop()
         pendingAudioRouteRefresh = nil
+        taskBag.recoveryTask?.cancel()
+        taskBag.recoveryTask = nil
         taskBag.statsTask?.cancel()
         taskBag.statsTask = nil
         if clearLastTarget {
@@ -677,6 +704,45 @@ final class CaptureCoordinator: ObservableObject {
                 self?.schedulePrivacyRefresh(followUpRetry: false)
             }
         } as AnyObject?
+
+        taskBag.wakeObserver = center.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.recoverAfterSystemWakeOrDisplayChange()
+            }
+        } as AnyObject?
+
+        let appCenter = NotificationCenter.default
+        taskBag.defaultNotificationCenter = appCenter
+        taskBag.screenParamsObserver = appCenter.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.recoverAfterSystemWakeOrDisplayChange()
+            }
+        } as AnyObject?
+    }
+
+    private func recoverAfterSystemWakeOrDisplayChange() async {
+        guard let target = activeTarget ?? lastRequestedTarget,
+              let settings = currentSettings else {
+            return
+        }
+        switch state {
+        case .error:
+            try? await startCapture(target: target, settings: settings)
+        case .reconnecting:
+            if let existingRelay = relay, taskBag.recoveryTask == nil {
+                beginAutoReconnect(using: existingRelay, reason: "Display configuration changed")
+            }
+        default:
+            break
+        }
     }
 
     private func schedulePrivacyRefresh(followUpRetry: Bool) {
@@ -887,29 +953,190 @@ final class CaptureCoordinator: ObservableObject {
     private func handleUnexpectedStreamStop(stream stoppedStream: SCStream, error: Error?) async {
         guard self.stream === stoppedStream else { return }
 
-        audioRouteMonitor.stop()
-        pendingAudioRouteRefresh = nil
-        taskBag.statsTask?.cancel()
-        taskBag.statsTask = nil
         let oldRelay = relay
         stream = nil
-        relay = nil
         oldRelay?.setActiveStream(nil)
-        isPaused = false
-        syncMicrophonePreviewStateWhenInactive()
-        oldRelay?.encoder.invalidate()
-        oldRelay?.ringBuffer.clear()
 
-        if let error {
-            if Self.isPermissionError(error) {
-                state = .permissionDenied
-                activeCaptureSummary = ""
-            } else {
-                state = .error("Capture target closed or interrupted: \(error.localizedDescription)")
-            }
-        } else {
+        guard let error else {
+            audioRouteMonitor.stop()
+            pendingAudioRouteRefresh = nil
+            taskBag.recoveryTask?.cancel()
+            taskBag.recoveryTask = nil
+            taskBag.statsTask?.cancel()
+            taskBag.statsTask = nil
+            relay = nil
+            isPaused = false
+            syncMicrophonePreviewStateWhenInactive()
+            oldRelay?.encoder.invalidate()
+            oldRelay?.ringBuffer.clear()
             state = .idle
             activeCaptureSummary = ""
+            return
+        }
+
+        let nsError = error as NSError
+        let disposition = StreamRecoveryPolicy.classifyStop(
+            domain: nsError.domain,
+            code: nsError.code,
+            localizedDescription: error.localizedDescription
+        )
+
+        switch disposition {
+        case .permissionDenied:
+            audioRouteMonitor.stop()
+            pendingAudioRouteRefresh = nil
+            taskBag.recoveryTask?.cancel()
+            taskBag.recoveryTask = nil
+            taskBag.statsTask?.cancel()
+            taskBag.statsTask = nil
+            relay = nil
+            isPaused = false
+            syncMicrophonePreviewStateWhenInactive()
+            oldRelay?.encoder.invalidate()
+            oldRelay?.ringBuffer.clear()
+            state = .permissionDenied
+            activeCaptureSummary = ""
+
+        case .userStoppedKeepBuffer:
+            // Preserve relay + ringBuffer so the user can still save the last buffered clip.
+            oldRelay?.encoder.setKeepalivePaused(true)
+            isPaused = true
+            state = .paused
+
+        case .autoReconnect:
+            guard let existingRelay = oldRelay else {
+                state = .error("Capture target closed or interrupted: \(error.localizedDescription)")
+                return
+            }
+            Self.audioLogger.warning(
+                "SCStream stopped by system (\(nsError.domain) \(nsError.code)): \(error.localizedDescription, privacy: .public). Preserving ring buffer and auto-reconnecting."
+            )
+            existingRelay.encoder.setKeepalivePaused(true)
+            beginAutoReconnect(using: existingRelay, reason: error.localizedDescription)
+        }
+    }
+
+    private func beginAutoReconnect(using existingRelay: StreamPipelineRelay, reason: String) {
+        taskBag.recoveryTask?.cancel()
+        let maxAttempts = StreamRecoveryPolicy.maxAutoReconnectAttempts
+
+        taskBag.recoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.taskBag.recoveryTask = nil }
+
+            for attempt in 1...maxAttempts {
+                guard !Task.isCancelled, self.relay === existingRelay else { return }
+                self.state = .reconnecting(attempt: attempt, maxAttempts: maxAttempts)
+
+                if let delay = StreamRecoveryPolicy.retryDelay(forAttempt: attempt) {
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+                guard !Task.isCancelled, self.relay === existingRelay else { return }
+
+                guard let target = self.activeTarget ?? self.lastRequestedTarget,
+                      let settings = self.currentSettings else {
+                    return
+                }
+
+                let shareable: SCShareableContent
+                do {
+                    shareable = try await SCShareableContent.excludingDesktopWindows(
+                        false,
+                        onScreenWindowsOnly: false
+                    )
+                    self.availableDisplays = shareable.displays
+                } catch {
+                    if Self.isPermissionError(error) {
+                        await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        self.state = .permissionDenied
+                        return
+                    }
+                    continue
+                }
+
+                guard let liveTarget = self.resolveLiveTarget(target, in: shareable) else {
+                    // Explicit window closed permanently; pause while keeping the ring buffer savable.
+                    existingRelay.encoder.setKeepalivePaused(true)
+                    self.isPaused = true
+                    self.state = .paused
+                    return
+                }
+
+                let filter: SCContentFilter
+                let summary: String
+                switch self.resolvePrivacyFilter(for: liveTarget, settings: settings, shareable: shareable) {
+                case .ready(let resolvedFilter, let resolvedSummary):
+                    filter = resolvedFilter
+                    summary = resolvedSummary
+                case .awaiting(let allowedCount, let awaitingSummary):
+                    self.activeCaptureSummary = awaitingSummary
+                    await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: true)
+                    self.state = .awaitingAllowedApps(allowedCount: allowedCount)
+                    return
+                }
+
+                let scale = self.resolvePointPixelScale(for: liveTarget, filter: filter)
+                let logical = liveTarget.logicalSize
+                let newDims = CaptureDimensionCalculator.computeTargetDimensions(
+                    logicalWidth: logical.width,
+                    logicalHeight: logical.height,
+                    pointPixelScale: scale,
+                    cap: settings.resolutionCap
+                )
+
+                if let activeDims = self.activePixelDimensions,
+                   (activeDims.width != newDims.width || activeDims.height != newDims.height) {
+                    // Display resolution changed mid-game: rebuild encoder cleanly for new dimensions.
+                    do {
+                        try await self.startCapture(target: liveTarget, settings: settings)
+                        return
+                    } catch {
+                        continue
+                    }
+                }
+
+                let config = Self.makeStreamConfiguration(dimensions: newDims, fps: settings.fps)
+                let newStream = SCStream(filter: filter, configuration: config, delegate: existingRelay)
+                existingRelay.setActiveStream(newStream)
+
+                do {
+                    try newStream.addStreamOutput(existingRelay, type: .screen, sampleHandlerQueue: self.videoQueue)
+                    try newStream.addStreamOutput(existingRelay, type: .audio, sampleHandlerQueue: self.audioQueue)
+                    try await newStream.startCapture()
+                } catch {
+                    existingRelay.setActiveStream(nil)
+                    if Self.isPermissionError(error) {
+                        await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        self.state = .permissionDenied
+                        return
+                    }
+                    continue
+                }
+
+                guard !Task.isCancelled, self.relay === existingRelay else {
+                    existingRelay.setActiveStream(self.stream)
+                    try? await newStream.stopCapture()
+                    return
+                }
+
+                self.stream = newStream
+                self.activeTarget = liveTarget
+                self.activePixelDimensions = newDims
+                self.activeCaptureSummary = summary
+                self.isPaused = false
+                existingRelay.encoder.setKeepalivePaused(false)
+                let stats = existingRelay.ringBuffer.currentStats()
+                self.state = .buffering(
+                    secondsBuffered: stats.bufferedSeconds,
+                    estimatedRAMBytes: Int64(stats.estimatedBytes)
+                )
+                Self.audioLogger.info("Auto-recovered SCStream on attempt \(attempt, privacy: .public) with ring buffer intact.")
+                return
+            }
+
+            guard !Task.isCancelled, self.relay === existingRelay else { return }
+            // Keep existingRelay + ringBuffer alive even on final error so buffered clips remain savable.
+            self.state = .error("Capture target closed or interrupted: \(reason)")
         }
     }
 
@@ -988,6 +1215,18 @@ final class CaptureCoordinator: ObservableObject {
         }
 
         let config = Self.makeStreamConfiguration(dimensions: dims, fps: settings.fps)
+
+        // Stop oldStream BEFORE starting newStream so macOS never has two overlapping
+        // capturesAudio = true SCStreams (which triggers SCStreamError.systemStoppedStream on Sequoia+).
+        existingRelay.setActiveStream(nil)
+        existingRelay.encoder.setKeepalivePaused(true)
+        self.stream = nil
+        try? await oldStream.stopCapture()
+
+        guard self.relay === existingRelay, !isPaused, !isSaving else {
+            return
+        }
+
         let newStream = SCStream(filter: filter, configuration: config, delegate: existingRelay)
         existingRelay.setActiveStream(newStream)
 
@@ -996,15 +1235,13 @@ final class CaptureCoordinator: ObservableObject {
             try newStream.addStreamOutput(existingRelay, type: .audio, sampleHandlerQueue: audioQueue)
             try await newStream.startCapture()
         } catch {
-            existingRelay.setActiveStream(oldStream)
+            existingRelay.setActiveStream(nil)
+            beginAutoReconnect(using: existingRelay, reason: error.localizedDescription)
             return
         }
 
         // Guard against capture being stopped, paused, or replaced while awaiting newStream.startCapture().
-        guard self.stream === oldStream,
-              self.relay === existingRelay,
-              !isPaused,
-              state.isActivelyBuffering else {
+        guard self.relay === existingRelay, !isPaused else {
             existingRelay.setActiveStream(self.stream)
             try? await newStream.stopCapture()
             return
@@ -1013,7 +1250,7 @@ final class CaptureCoordinator: ObservableObject {
         self.stream = newStream
         self.activeTarget = liveTarget
         self.activeCaptureSummary = summary
-        try? await oldStream.stopCapture()
+        existingRelay.encoder.setKeepalivePaused(false)
 
         Self.audioLogger.info(
             "Refreshed SCStream for audio route change: deviceID=\(route.deviceID, privacy: .public) sampleRate=\(route.nominalSampleRate, privacy: .public) bufferFrameSize=\(route.bufferFrameSize, privacy: .public)"

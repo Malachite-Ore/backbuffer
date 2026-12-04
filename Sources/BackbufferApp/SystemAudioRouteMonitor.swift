@@ -1,3 +1,4 @@
+import BackbufferCore
 import CoreAudio
 import Foundation
 
@@ -117,7 +118,6 @@ private final class RouteListenerWorker: @unchecked Sendable {
 
         let selectors: [AudioObjectPropertySelector] = [
             kAudioDevicePropertyNominalSampleRate,
-            kAudioDevicePropertyBufferFrameSize,
             kAudioDevicePropertyDeviceIsAlive
         ]
 
@@ -153,7 +153,12 @@ private final class RouteListenerWorker: @unchecked Sendable {
             self.syncDeviceListeners(to: activeDeviceID, generation: targetGeneration)
 
             let snapshot = Self.readCurrentSnapshot()
-            guard snapshot.deviceID != 0, snapshot != self.lastEmittedSnapshot else {
+            guard StreamRecoveryPolicy.requiresAudioRouteRefresh(
+                previousDeviceID: self.lastEmittedSnapshot.deviceID,
+                previousSampleRate: self.lastEmittedSnapshot.nominalSampleRate,
+                currentDeviceID: snapshot.deviceID,
+                currentSampleRate: snapshot.nominalSampleRate
+            ) else {
                 return
             }
 

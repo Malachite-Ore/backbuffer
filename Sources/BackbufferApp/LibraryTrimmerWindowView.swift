@@ -436,7 +436,7 @@ struct LibraryTrimmerWindowView: View {
                     }
                 }
                 .buttonStyle(AmberCTAButtonStyle(compact: true))
-                .disabled(!state.isActivelyBuffering || viewModel.captureCoordinator.isSaving)
+                .disabled((!state.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer) || viewModel.captureCoordinator.isSaving)
             }
         }
         .padding(.horizontal, 16)
@@ -653,7 +653,7 @@ struct LibraryTrimmerWindowView: View {
         switch viewModel.effectiveCaptureState {
         case .buffering, .permissionDenied, .error:
             return Theme.crimson
-        case .paused, .awaitingAllowedApps:
+        case .reconnecting, .paused, .awaitingAllowedApps:
             return Theme.amber
         case .idle:
             return Theme.textMuted
@@ -665,6 +665,8 @@ struct LibraryTrimmerWindowView: View {
         case .buffering(let sec, let bytes):
             let ram = bytes > 0 ? Theme.formatMB(bytes) : "~\(Theme.formatMB(viewModel.estimate.estimatedRAMBufferMB))"
             return "REC · \(Int(sec.rounded()))s / \(viewModel.settings.bufferDuration.rawValue)s · \(ram) RAM"
+        case .reconnecting(let attempt, let maxAttempts):
+            return "RECONNECTING (\(attempt)/\(maxAttempts)) · Buffer Held"
         case .paused:
             return "PAUSED · Buffer Held"
         case .permissionDenied:

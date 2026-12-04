@@ -90,7 +90,7 @@ private struct CaptureMenuCommands: Commands {
                     await viewModel.saveClipNow()
                 }
             }
-            .disabled(!viewModel.effectiveCaptureState.isActivelyBuffering || viewModel.captureCoordinator.isSaving)
+            .disabled((!viewModel.effectiveCaptureState.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer) || viewModel.captureCoordinator.isSaving)
 
             Button(viewModel.captureCoordinator.isPaused ? "Resume Buffering" : "Pause Buffering") {
                 Task {
@@ -144,6 +144,8 @@ private struct MenuBarStatusLabel: View {
         switch viewModel.effectiveCaptureState {
         case .buffering:
             return "record.circle.fill"
+        case .reconnecting:
+            return "arrow.triangle.2.circlepath"
         case .paused:
             return "pause.circle"
         case .awaitingAllowedApps:

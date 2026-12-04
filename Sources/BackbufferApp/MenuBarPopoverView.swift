@@ -28,6 +28,8 @@ struct MenuBarPopoverView: View {
                 return "\(Theme.formatMB(bytes)) RAM"
             }
             return "~\(Theme.formatMB(viewModel.estimate.estimatedRAMBufferMB)) RAM"
+        case .reconnecting:
+            return "Reconnecting"
         case .paused:
             return "Paused"
         case .permissionDenied:
@@ -82,6 +84,8 @@ struct MenuBarPopoverView: View {
                     StatusPill(text: "RELAUNCH", tone: .amber, fontSize: 10)
                 } else if case .buffering = viewModel.effectiveCaptureState {
                     StatusPill(text: "REC", tone: .crimson, fontSize: 10)
+                } else if case .reconnecting = viewModel.effectiveCaptureState {
+                    StatusPill(text: "RECONNECT", tone: .amber, fontSize: 10)
                 } else if case .paused = viewModel.effectiveCaptureState {
                     StatusPill(text: "PAUSED", tone: .amber, fontSize: 10)
                 } else if case .permissionDenied = viewModel.effectiveCaptureState {
@@ -635,7 +639,7 @@ struct MenuBarPopoverView: View {
     private var statusDotColor: Color {
         switch viewModel.effectiveCaptureState {
         case .buffering: return Theme.crimson
-        case .paused, .awaitingAllowedApps: return Theme.amber
+        case .reconnecting, .paused, .awaitingAllowedApps: return Theme.amber
         case .permissionDenied, .error: return Theme.crimson
         case .idle: return Theme.textMuted
         }
@@ -644,7 +648,7 @@ struct MenuBarPopoverView: View {
     private var bufferBarColor: Color {
         switch viewModel.effectiveCaptureState {
         case .buffering: return Theme.amber
-        case .paused, .awaitingAllowedApps: return Theme.amber.opacity(0.65)
+        case .reconnecting, .paused, .awaitingAllowedApps: return Theme.amber.opacity(0.65)
         case .permissionDenied, .error: return Theme.crimson
         case .idle: return Theme.surfaceHover
         }
@@ -658,6 +662,8 @@ struct MenuBarPopoverView: View {
                 return "Buffering \(rounded)s / \(viewModel.settings.bufferDuration.rawValue)s"
             }
             return "Buffering Last \(viewModel.settings.bufferDuration.rawValue)s"
+        case .reconnecting(let attempt, let maxAttempts):
+            return "Reconnecting (\(attempt)/\(maxAttempts))..."
         case .paused:
             return "Buffering Paused"
         case .permissionDenied:
