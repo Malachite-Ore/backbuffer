@@ -62,3 +62,40 @@ fn test_d3d11_egui_5x_create_render_teardown_lifecycle() {
         host.teardown();
     }
 }
+
+#[test]
+fn test_egui_default_fonts_load_ascii_glyphs() {
+    let defs = egui::FontDefinitions::default();
+    assert!(
+        !defs.font_data.is_empty(),
+        "egui default_fonts feature must embed built-in font data"
+    );
+
+    let ctx = egui::Context::default();
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(640.0, 400.0),
+        )),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(raw_input, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.label("BACKBUFFER WINDOWS CORE ENGINE");
+        });
+    });
+    assert!(
+        !output.textures_delta.set.is_empty(),
+        "font atlas texture delta should be uploaded on first frame"
+    );
+    output.textures_delta.clear();
+    let (w_a, w_i) = ctx.fonts_mut(|f| {
+        let fid = egui::FontId::proportional(14.0);
+        (f.glyph_width(&fid, 'A'), f.glyph_width(&fid, 'i'))
+    });
+    assert!(w_a > 0.0 && w_i > 0.0, "ASCII glyphs must have positive width");
+    assert!(
+        (w_a - w_i).abs() > 0.5,
+        "proportional Latin font should distinguish 'A' ({w_a}) from 'i' ({w_i}), not fallback tofu boxes"
+    );
+}

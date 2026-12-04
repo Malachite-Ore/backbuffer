@@ -36,7 +36,7 @@ windows = { version = "0.62", features = [
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
 ] }
-egui = "0.37"
+egui = { version = "0.37", features = ["default_fonts"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

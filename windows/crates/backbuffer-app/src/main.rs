@@ -146,7 +146,7 @@ fn main() {
                 .collect();
             let telemetry = current_telemetry(coordinator.as_ref(), startup_error.as_deref());
             let target = current_target.clone();
-            if let Ok(host) = D3D11EguiHost::create("Backbuffer", 780, 560, true) {
+            if let Ok(host) = D3D11EguiHost::create("Backbuffer", 840, 580, true) {
                 console_host = Some(host);
                 console_state = Some(ConsoleUiState::new(
                     settings.clone(),
