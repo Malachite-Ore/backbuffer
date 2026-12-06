@@ -61,7 +61,7 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
 
     private var session: AVCaptureSession?
     private var audioOutput: AVCaptureAudioDataOutput?
-    private var ringBuffer: ReplayRingBuffer?
+    private var audioSink: (any CaptureSink)?
     private var isMuted: Bool = false
     private var enablePreviewMeterOnly: Bool = false
     private var generation: UInt64 = 0
@@ -93,12 +93,12 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
     }
 
     func updateOutputTarget(
-        ringBuffer: ReplayRingBuffer?,
+        audioSink: (any CaptureSink)?,
         enablePreviewMeterOnly: Bool,
         isMuted: Bool
     ) {
         stateLock.lock()
-        self.ringBuffer = ringBuffer
+        self.audioSink = audioSink
         self.enablePreviewMeterOnly = enablePreviewMeterOnly
         self.isMuted = isMuted
         if isMuted {
@@ -115,7 +115,7 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
 
     private func prepareStartGeneration(
         isMuted: Bool,
-        ringBuffer: ReplayRingBuffer?,
+        audioSink: (any CaptureSink)?,
         enablePreviewMeterOnly: Bool
     ) -> (targetGeneration: UInt64, previousSession: CaptureSessionBox?) {
         stateLock.lock()
@@ -124,7 +124,7 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
         let previousSession = session.map(CaptureSessionBox.init)
         session = nil
         audioOutput = nil
-        self.ringBuffer = ringBuffer
+        self.audioSink = audioSink
         self.isMuted = isMuted
         self.enablePreviewMeterOnly = enablePreviewMeterOnly
         self.lastMeterUptime = 0
@@ -137,12 +137,12 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
     func startSession(
         deviceID: String?,
         isMuted: Bool,
-        ringBuffer: ReplayRingBuffer?,
+        audioSink: (any CaptureSink)?,
         enablePreviewMeterOnly: Bool
     ) async throws {
         let (targetGeneration, previousSession) = prepareStartGeneration(
             isMuted: isMuted,
-            ringBuffer: ringBuffer,
+            audioSink: audioSink,
             enablePreviewMeterOnly: enablePreviewMeterOnly
         )
 
@@ -240,7 +240,7 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
         let oldSessionBox = session.map(CaptureSessionBox.init)
         session = nil
         audioOutput = nil
-        ringBuffer = nil
+        audioSink = nil
         enablePreviewMeterOnly = false
         lastMeterUptime = 0
         consecutiveSilentSeconds = 0
@@ -271,7 +271,7 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
             stateLock.unlock()
             return
         }
-        let currentRingBuffer = ringBuffer
+        let currentSink = audioSink
         let muted = isMuted
         let previewOnly = enablePreviewMeterOnly
         let gen = generation
@@ -287,8 +287,8 @@ private final class MicCaptureRelay: NSObject, AVCaptureAudioDataOutputSampleBuf
             return
         }
 
-        if !previewOnly, let currentRingBuffer {
-            currentRingBuffer.appendMicAudio(extracted.chunk)
+        if !previewOnly, let currentSink {
+            currentSink.appendMicAudio(extracted.chunk)
         }
 
         let chunkDurationSeconds: TimeInterval
@@ -474,7 +474,7 @@ final class MicrophoneCaptureEngine: ObservableObject {
     func start(
         deviceID: String?,
         isMuted: Bool,
-        ringBuffer: ReplayRingBuffer?,
+        audioSink: (any CaptureSink)?,
         enablePreviewMeterOnly: Bool = false
     ) async throws {
         lastErrorMessage = nil
@@ -509,7 +509,7 @@ final class MicrophoneCaptureEngine: ObservableObject {
             try await relay.startSession(
                 deviceID: normalizedID,
                 isMuted: isMuted,
-                ringBuffer: ringBuffer,
+                audioSink: audioSink,
                 enablePreviewMeterOnly: enablePreviewMeterOnly
             )
         } catch {
@@ -533,7 +533,7 @@ final class MicrophoneCaptureEngine: ObservableObject {
     }
 
     func updateOutputTarget(
-        ringBuffer: ReplayRingBuffer?,
+        audioSink: (any CaptureSink)?,
         enablePreviewMeterOnly: Bool,
         isMuted: Bool
     ) {
@@ -543,7 +543,7 @@ final class MicrophoneCaptureEngine: ObservableObject {
             suspectedSilentTCCLock = false
         }
         relay.updateOutputTarget(
-            ringBuffer: ringBuffer,
+            audioSink: audioSink,
             enablePreviewMeterOnly: enablePreviewMeterOnly,
             isMuted: isMuted
         )

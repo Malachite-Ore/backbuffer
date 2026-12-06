@@ -512,9 +512,11 @@ struct SettingsWindowView: View {
     }
 
     private var hotkeysConsoleCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let orderedBehaviors: [RecordHotKeyBehavior] = [.strictModeSeparation, .autoSwitchToRecord]
+
+        return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("Global Replay Hotkeys")
+                Text("Global Hotkeys")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(Theme.textPrimary)
                 Spacer()
@@ -565,13 +567,129 @@ struct SettingsWindowView: View {
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
+            // Start / Stop Recording Row
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Start / Stop Recording")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        if !isStaticPreview,
+                           let recKey = viewModel.settings.toggleRecordHotKey,
+                           HotKeyManager.isSystemSymbolicConflict(recKey) {
+                            StatusPill(
+                                text: "System Conflict",
+                                icon: "exclamationmark.triangle.fill",
+                                tone: .amber,
+                                fontSize: 9.5
+                            )
+                        }
+                    }
+                    Text("Streams continuous recordings directly into Recordings/")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(Theme.textMuted)
+                }
+
+                Spacer()
+
+                HStack(spacing: 5) {
+                    recordPresetKeyButton(label: "⌥⇧R", preset: .defaultToggleRecord)
+                    recordPresetKeyButton(label: "F10", preset: .f10Preset)
+                }
+
+                HotKeyRecorderControl(
+                    title: "Record",
+                    shortcut: viewModel.settings.toggleRecordHotKey,
+                    allowClear: true,
+                    compact: true,
+                    onRecordingChanged: nil
+                ) { newShortcut in
+                    viewModel.updateToggleRecordHotKey(newShortcut)
+                }
+            }
+
+            // Record Hotkey Behavior (Strict Mode Separation MUST stay first / top / default)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Record Hotkey Behavior")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer()
+                    Text("When pressed from Replay mode")
+                        .font(Theme.mono(10, weight: .regular))
+                        .foregroundColor(Theme.textMuted)
+                }
+
+                VStack(spacing: 6) {
+                    ForEach(orderedBehaviors) { behavior in
+                        let isSelected = viewModel.settings.recordHotKeyBehavior == behavior
+                        Button {
+                            viewModel.updateRecordHotKeyBehavior(behavior)
+                        } label: {
+                            HStack(alignment: .top, spacing: 9) {
+                                ZStack {
+                                    Circle()
+                                        .strokeBorder(
+                                            isSelected ? Theme.amber : Theme.borderStrong,
+                                            lineWidth: 1.5
+                                        )
+                                        .frame(width: 14, height: 14)
+                                    if isSelected {
+                                        Circle()
+                                            .fill(Theme.amber)
+                                            .frame(width: 7, height: 7)
+                                    }
+                                }
+                                .padding(.top, 2)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(verbatim: behavior.title)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(Theme.textPrimary)
+                                        Spacer()
+                                        if behavior == .strictModeSeparation {
+                                            StatusPill(text: "Default", tone: .amber, fontSize: 9.5)
+                                        }
+                                    }
+
+                                    Text(verbatim: behavior.detailedDescription)
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(Theme.textSecondary)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isSelected ? Theme.surfaceElevated : Theme.surfaceSubtle)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        isSelected ? Theme.amber.opacity(0.65) : Theme.border,
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.top, 2)
+
+            Rectangle().fill(Theme.border).frame(height: 1)
+
             // Pause / Resume Row
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pause / Resume Buffering")
+                    Text("Pause / Resume Capture")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(Theme.textPrimary)
-                    Text("Optional hotkey to pause live RAM recording")
+                    Text("Optional hotkey to pause Replay buffering or an active Recording")
                         .font(.system(size: 10.5))
                         .foregroundColor(Theme.textMuted)
                 }
@@ -591,19 +709,19 @@ struct SettingsWindowView: View {
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
-            // Row 1: Sound Effect on Save toggle + Standalone F-key Hint
+            // Row 1: Sound Cues toggle + Recording chime note
             HStack(spacing: 10) {
                 BackbufferSwitchToggle(isOn: viewModel.settings.playSoundOnSave) {
                     viewModel.updatePlaySoundOnSave(!viewModel.settings.playSoundOnSave)
                 }
 
-                Text("Sound Effect on Save")
+                Text("Sound Cues")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Theme.textPrimary)
 
                 Spacer()
 
-                Text("Standalone F-keys (e.g. F8, F9) work over fullscreen games.")
+                Text("Controls clip save chimes and recording start/stop cues.")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.textMuted)
                     .lineLimit(1)
@@ -743,15 +861,44 @@ struct SettingsWindowView: View {
         .buttonStyle(.plain)
     }
 
+    private func recordPresetKeyButton(label: String, preset: HotKeyShortcut) -> some View {
+        let isActive = viewModel.settings.toggleRecordHotKey == preset
+        return Button {
+            viewModel.updateToggleRecordHotKey(preset)
+        } label: {
+            Text(verbatim: label)
+                .font(Theme.mono(10.5, weight: isActive ? .bold : .semibold))
+                .foregroundColor(isActive ? Color.white : Theme.textSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isActive ? Theme.crimson : Theme.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isActive ? Theme.crimson : Theme.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
     private var microphoneConsoleCard: some View {
         let perm = viewModel.micPermissionState
         let activeMicName = selectedMicrophoneLabel
+        let isRecordingLocked = viewModel.areRecordingLockedSettingsDisabled
 
         return VStack(alignment: .leading, spacing: 9) {
+            if isRecordingLocked {
+                recordingLockBanner("Stop active recording to change microphone device or track layout. Mute and gain remain live.")
+            }
+
             HStack(spacing: 10) {
                 BackbufferSwitchToggle(isOn: viewModel.settings.recordMicrophone) {
                     viewModel.toggleMicrophone()
                 }
+                .disabled(isRecordingLocked)
+                .opacity(isRecordingLocked ? 0.45 : 1.0)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Record Microphone Commentary")
@@ -761,6 +908,7 @@ struct SettingsWindowView: View {
                         .font(.system(size: 10.5))
                         .foregroundColor(Theme.textMuted)
                 }
+                .opacity(isRecordingLocked ? 0.65 : 1.0)
 
                 Spacer()
 
@@ -850,6 +998,8 @@ struct SettingsWindowView: View {
                 .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
                 .help("Refresh microphone devices")
             }
+            .disabled(isRecordingLocked)
+            .opacity(isRecordingLocked ? 0.5 : 1.0)
 
             Rectangle().fill(Theme.border).frame(height: 1)
 
@@ -920,7 +1070,7 @@ struct SettingsWindowView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Separate Game & Mic Tracks in Masters/")
+                    Text("Separate Game & Mic Tracks (Masters & Recordings)")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(Theme.textPrimary)
                     Text("Track 1 stores the mixed audio for Discord/QuickTime; Tracks 2–3 store isolated Game & Mic stems (disabled by default) for NLE editors.")
@@ -929,6 +1079,8 @@ struct SettingsWindowView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .disabled(isRecordingLocked)
+            .opacity(isRecordingLocked ? 0.5 : 1.0)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1020,21 +1172,36 @@ struct SettingsWindowView: View {
 
     @ViewBuilder
     private var videoAndStorageTabBody: some View {
+        let isLocked = viewModel.areRecordingLockedSettingsDisabled
         let content = VStack(alignment: .leading, spacing: 9) {
+            if isLocked {
+                recordingLockBanner("Stop active recording to change video or folder settings.")
+            }
+
             HStack(alignment: .top, spacing: 10) {
                 fpsCard
+                    .disabled(isLocked)
+                    .opacity(isLocked ? 0.55 : 1.0)
                 resolutionCard
+                    .disabled(isLocked)
+                    .opacity(isLocked ? 0.55 : 1.0)
             }
 
             qualityCard
+                .disabled(isLocked)
+                .opacity(isLocked ? 0.55 : 1.0)
 
             HStack(alignment: .top, spacing: 10) {
                 codecCard
+                    .disabled(isLocked)
+                    .opacity(isLocked ? 0.55 : 1.0)
                 bufferDurationCard
             }
 
             shareCapCard
             outputFolderCard
+                .disabled(isLocked)
+                .opacity(isLocked ? 0.55 : 1.0)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -1049,6 +1216,22 @@ struct SettingsWindowView: View {
                 content
             }
         }
+    }
+
+    private func recordingLockBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Theme.amber)
+            Text(verbatim: message)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .graphiteCard(background: Theme.amberSoft, cornerRadius: 8, borderColor: Theme.amber.opacity(0.38))
     }
 
     private var fpsCard: some View {
@@ -1115,7 +1298,11 @@ struct SettingsWindowView: View {
     }
 
     private var bufferDurationCard: some View {
-        settingCard(title: "Replay Buffer Window", subtitle: "RAM Only · 0 SSD Writes") {
+        settingCard(
+            title: "Buffer Duration",
+            subtitle: "RAM Only · 0 SSD Writes",
+            badge: "Replay Only"
+        ) {
             HStack(spacing: 6) {
                 ForEach(BufferDurationOption.allCases) { option in
                     Button(option.displayName) {
@@ -1129,8 +1316,9 @@ struct SettingsWindowView: View {
 
     private var shareCapCard: some View {
         settingCard(
-            title: "Discord Auto-Compress Cap",
-            subtitle: "Shared/ Only · Lazy Re-Evaluation"
+            title: "Discord Share Cap",
+            subtitle: "Shared/ Only · Lazy Re-Evaluation",
+            badge: "Replay Only"
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
@@ -1141,7 +1329,7 @@ struct SettingsWindowView: View {
                         .buttonStyle(PillChoiceButtonStyle(isSelected: viewModel.settings.shareCap == option))
                     }
                 }
-                Text("Originals in Masters/ are never altered. Lowering the cap lazily re-compresses older clips on Copy Discord Clip.")
+                Text("Originals in Masters/ and Recordings/ are never altered. Lowering the cap lazily re-compresses Replay clips on Copy Discord Clip.")
                     .font(.system(size: 10.5))
                     .foregroundColor(Theme.textMuted)
                     .lineLimit(1)
@@ -1150,29 +1338,36 @@ struct SettingsWindowView: View {
     }
 
     private var outputFolderCard: some View {
-        settingCard(title: "Clip Storage Folder", subtitle: "Masters/ + Shared/") {
-            HStack(spacing: 8) {
-                Text(verbatim: abbreviatedPath(viewModel.settings.outputRootPath))
-                    .font(Theme.mono(11.5, weight: .medium))
-                    .foregroundColor(Theme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Theme.surfaceSubtle)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Theme.border, lineWidth: 1)
-                    )
+        settingCard(title: "Storage Folder", subtitle: "Masters/ · Recordings/ · Shared/") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(verbatim: abbreviatedPath(viewModel.settings.outputRootPath))
+                        .font(Theme.mono(11.5, weight: .medium))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Theme.surfaceSubtle)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Theme.border, lineWidth: 1)
+                        )
 
-                Button("Choose...") {
-                    viewModel.chooseOutputFolder()
+                    Button("Choose...") {
+                        viewModel.chooseOutputFolder()
+                    }
+                    .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
                 }
-                .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+
+                Text("Replay clips save to Masters/ · Continuous recordings save to Recordings/ · Discord copies save to Shared/")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Theme.textMuted)
+                    .lineLimit(1)
             }
         }
     }
@@ -1277,13 +1472,17 @@ struct SettingsWindowView: View {
     private func settingCard<Content: View>(
         title: String,
         subtitle: String,
+        badge: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textPrimary)
+                if let badge {
+                    StatusPill(text: badge, tone: .neutral, fontSize: 9.5)
+                }
                 Spacer()
                 Text(subtitle)
                     .font(Theme.mono(10.5, weight: .medium))

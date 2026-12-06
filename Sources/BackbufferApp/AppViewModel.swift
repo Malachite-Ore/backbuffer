@@ -117,6 +117,22 @@ enum AppListFilter: String, CaseIterable, Identifiable {
     }
 }
 
+enum LibraryKindFilter: String, CaseIterable, Identifiable {
+    case all
+    case clips
+    case recordings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .clips: return "Clips"
+        case .recordings: return "Recordings"
+        }
+    }
+}
+
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var settings: CaptureSettings
@@ -140,7 +156,9 @@ final class AppViewModel: ObservableObject {
     @Published var previewCaptureSummaryOverride: String?
     @Published var previewInstallIssueOverride: AppInstallLocationIssue? = nil
     @Published var previewBundleReplacedOverride: Bool? = nil
+    @Published var previewAvailableDiskBytesOverride: Int64? = nil
     @Published var librarySearchText: String = ""
+    @Published var libraryKindFilter: LibraryKindFilter = .all
 
     // v1.1.0 Studio Console, Privacy & Microphone state
     @Published var selectedSettingsTab: SettingsTab = .privacy
@@ -200,6 +218,20 @@ final class AppViewModel: ObservableObject {
                 }
             }
             setupPlayerObservers()
+            captureCoordinator.onRecordingAutoFinalized = { [weak self] savedURL, message in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let savedURL {
+                        _ = self.saveCuePlayer.playRecordStop(settings: self.settings)
+                        self.showToast(.warning, message)
+                        await self.reloadClips(selectingMasterURL: savedURL)
+                    } else {
+                        _ = self.saveCuePlayer.playBlockedOrEmptyCue(settings: self.settings)
+                        self.showToast(.warning, message)
+                        await self.reloadClips()
+                    }
+                }
+            }
             hotKeyManager.setHandler(for: .saveClip) { [weak self] in
                 Task { @MainActor [weak self] in
                     await self?.saveClipNow()
@@ -208,6 +240,11 @@ final class AppViewModel: ObservableObject {
             hotKeyManager.setHandler(for: .togglePause) { [weak self] in
                 Task { @MainActor [weak self] in
                     await self?.toggleRecordingPause()
+                }
+            }
+            hotKeyManager.setHandler(for: .toggleRecord) { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.handleToggleRecordHotKey()
                 }
             }
         }
@@ -288,6 +325,18 @@ final class AppViewModel: ObservableObject {
         return false
     }
 
+    var isRecordingSessionActive: Bool {
+        effectiveCaptureState.isRecordingSessionActive
+    }
+
+    var areRecordingLockedSettingsDisabled: Bool {
+        isRecordingSessionActive
+    }
+
+    var availableRecordingsDiskBytes: Int64? {
+        previewAvailableDiskBytesOverride ?? captureCoordinator.availableDiskBytes
+    }
+
     var selectedClip: ClipPairRecord? {
         if let selectedClipID, let match = clips.first(where: { $0.id == selectedClipID }) {
             return match
@@ -296,9 +345,19 @@ final class AppViewModel: ObservableObject {
     }
 
     var filteredClips: [ClipPairRecord] {
+        let kindFiltered: [ClipPairRecord]
+        switch libraryKindFilter {
+        case .all:
+            kindFiltered = clips
+        case .clips:
+            kindFiltered = clips.filter { $0.kind == .clip }
+        case .recordings:
+            kindFiltered = clips.filter { $0.kind == .recording }
+        }
+
         let query = librarySearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return clips }
-        return clips.filter { clip in
+        guard !query.isEmpty else { return kindFiltered }
+        return kindFiltered.filter { clip in
             clip.displayTitle.lowercased().contains(query)
             || clip.codecName.lowercased().contains(query)
             || clip.resolutionLabel.lowercased().contains(query)
@@ -342,18 +401,10 @@ final class AppViewModel: ObservableObject {
         guard launchServicesEnabled, !hasBootstrapped else { return }
         hasBootstrapped = true
 
-        if !hotKeyManager.register(shortcut: settings.saveHotKey, for: .saveClip) {
-            showToast(.warning, "Hotkey \(settings.saveHotKey.displayString) conflict — pick another in Shortcuts & Mic.")
-        }
-        if let pauseHotKey = settings.togglePauseHotKey {
-            if !hotKeyManager.register(shortcut: pauseHotKey, for: .togglePause) {
-                showToast(.warning, "Pause hotkey \(pauseHotKey.displayString) conflict — pick another in Shortcuts & Mic.")
-            }
-        } else {
-            hotKeyManager.unregister(slot: .togglePause)
-        }
+        registerConfiguredHotKeys(showConflictToasts: true)
 
         captureCoordinator.refreshBundleDiagnostics()
+        captureCoordinator.refreshAvailableDiskSpace(for: settings)
         refreshDiscoveredApps()
         refreshMicrophoneDevices()
         await captureCoordinator.applyMicrophoneSettings(settings)
@@ -401,9 +452,15 @@ final class AppViewModel: ObservableObject {
                 selectedTargetID = options.first?.id
             }
 
-            if !captureCoordinator.state.isActivelyBuffering,
-               !captureCoordinator.isPaused,
-               let chosen = selectedTargetOption?.target {
+            captureCoordinator.refreshAvailableDiskSpace(for: settings)
+
+            if settings.captureMode == .record {
+                if !captureCoordinator.state.isRecordingSessionActive {
+                    await captureCoordinator.enterRecordIdleMode(settings: settings)
+                }
+            } else if !captureCoordinator.state.isActivelyBuffering,
+                      !captureCoordinator.isPaused,
+                      let chosen = selectedTargetOption?.target {
                 try await captureCoordinator.startCapture(target: chosen, settings: settings)
                 settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
             }
@@ -427,8 +484,20 @@ final class AppViewModel: ObservableObject {
     }
 
     func selectCaptureTarget(_ option: CaptureTargetOption) async {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing the capture target.")
+            return
+        }
+
         selectedTargetID = option.id
         guard launchServicesEnabled, let target = option.target else { return }
+
+        if settings.captureMode == .record {
+            estimate = SettingsStore.estimate(for: settings, targetPixelSize: activePixelSizeHint)
+            showToast(.info, "Recording target set to \(option.title)")
+            return
+        }
+
         do {
             try await captureCoordinator.startCapture(target: target, settings: settings)
             settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
@@ -442,6 +511,192 @@ final class AppViewModel: ObservableObject {
         } catch {
             showToast(.error, error.localizedDescription)
         }
+    }
+
+    // MARK: - Capture Mode & Continuous Recording
+
+    func switchCaptureMode(to mode: CaptureMode) async {
+        if !launchServicesEnabled {
+            settings.captureMode = mode
+            previewCaptureStateOverride = (mode == .record)
+                ? .recordIdle
+                : .buffering(secondsBuffered: 45, estimatedRAMBytes: 38_000_000)
+            return
+        }
+
+        if settings.captureMode == mode {
+            if mode == .record,
+               !captureCoordinator.state.isRecordingSessionActive,
+               captureCoordinator.state != .recordIdle,
+               captureCoordinator.state != .permissionDenied {
+                await captureCoordinator.enterRecordIdleMode(settings: settings)
+            }
+            captureCoordinator.refreshAvailableDiskSpace(for: settings)
+            return
+        }
+
+        switch mode {
+        case .record:
+            settings.captureMode = .record
+            settingsStore.save(settings)
+            await captureCoordinator.enterRecordIdleMode(settings: settings)
+            captureCoordinator.refreshAvailableDiskSpace(for: settings)
+
+        case .replay:
+            var savedRecordingURL: URL?
+            if captureCoordinator.state.isRecordingSessionActive {
+                do {
+                    savedRecordingURL = try await captureCoordinator.stopRecording(reason: .modeSwitch)
+                    if let savedRecordingURL {
+                        _ = saveCuePlayer.playRecordStop(settings: settings)
+                        await reloadClips(selectingMasterURL: savedRecordingURL)
+                    } else {
+                        await reloadClips()
+                    }
+                } catch {
+                    showToast(.error, error.localizedDescription)
+                }
+            }
+
+            settings.captureMode = .replay
+            settingsStore.save(settings)
+
+            if let target = selectedTargetOption?.target {
+                do {
+                    try await captureCoordinator.startCapture(target: target, settings: settings)
+                    settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
+                } catch BackbufferError.noAllowedAppsSelected {
+                    settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
+                } catch BackbufferError.screenRecordingPermissionDenied {
+                    // Permission recovery banner handles UI.
+                } catch {
+                    showToast(.error, error.localizedDescription)
+                }
+            } else {
+                await refreshTargetsAndAutoStart()
+            }
+
+            if savedRecordingURL != nil {
+                showToast(.success, "Recording saved — switched to Replay")
+            }
+        }
+    }
+
+    func toggleRecordingStartStop() async {
+        if captureCoordinator.state.isRecordingSessionActive {
+            await stopRecordingNow()
+        } else {
+            if settings.captureMode != .record {
+                await switchCaptureMode(to: .record)
+            }
+            await startRecordingNow()
+        }
+    }
+
+    func startRecordingNow() async {
+        guard launchServicesEnabled else {
+            previewCaptureStateOverride = .recording(elapsedSeconds: 0, fileBytes: 0)
+            return
+        }
+        guard !captureCoordinator.state.isRecordingSessionActive else { return }
+
+        if selectedTargetOption?.target == nil {
+            await refreshTargetsAndAutoStart()
+        }
+
+        guard let target = selectedTargetOption?.target else {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.warning, "No capture target available — click Refresh Targets.")
+            return
+        }
+
+        do {
+            let store = try ensureLibraryStore()
+            try await captureCoordinator.startRecording(
+                target: target,
+                settings: settings,
+                libraryStore: store,
+                audioBitrateBps: estimate.audioBitrateBps
+            )
+            settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
+            _ = saveCuePlayer.playRecordStart(settings: settings)
+        } catch BackbufferError.noAllowedAppsSelected {
+            settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.warning, "Privacy Lock — open an allowed app first")
+        } catch BackbufferError.insufficientDiskSpace(let availableBytes, let requiredBytes) {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            let err = BackbufferError.insufficientDiskSpace(availableBytes: availableBytes, requiredBytes: requiredBytes)
+            showToast(.warning, err.localizedDescription)
+        } catch BackbufferError.screenRecordingPermissionDenied {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            let didReset = await captureCoordinator.attemptOneTimeStalePermissionRecovery(
+                settingsStore: settingsStore,
+                hasExistingClips: hadPriorSettingsAtLaunch || !clips.isEmpty
+            )
+            if didReset {
+                showToast(
+                    .warning,
+                    "Reset outdated Screen Recording signature after update — click Allow or Check & Relaunch once."
+                )
+            }
+        } catch {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.error, error.localizedDescription)
+        }
+    }
+
+    func stopRecordingNow() async {
+        guard launchServicesEnabled else {
+            previewCaptureStateOverride = .recordIdle
+            return
+        }
+        guard captureCoordinator.state.isRecordingSessionActive else { return }
+
+        do {
+            if let savedURL = try await captureCoordinator.stopRecording(reason: .userRequested) {
+                _ = saveCuePlayer.playRecordStop(settings: settings)
+                showToast(.success, "Saved Recording: \(savedURL.lastPathComponent)")
+                await reloadClips(selectingMasterURL: savedURL)
+            } else {
+                showToast(.info, "Recording cancelled (too short)")
+                await reloadClips()
+            }
+        } catch {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.error, error.localizedDescription)
+        }
+    }
+
+    func handleToggleRecordHotKey() async {
+        guard launchServicesEnabled else { return }
+
+        if captureCoordinator.state.isRecordingSessionActive {
+            await stopRecordingNow()
+            return
+        }
+
+        if settings.captureMode == .record {
+            await startRecordingNow()
+            return
+        }
+
+        switch settings.recordHotKeyBehavior {
+        case .strictModeSeparation:
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.warning, "Switch to Record mode first (or enable Auto-Switch in Shortcuts & Mic)")
+
+        case .autoSwitchToRecord:
+            await switchCaptureMode(to: .record)
+            await startRecordingNow()
+        }
+    }
+
+    func finalizeActiveRecordingForQuit() async {
+        guard launchServicesEnabled, captureCoordinator.state.isRecordingSessionActive else {
+            return
+        }
+        _ = try? await captureCoordinator.stopRecording(reason: .appQuit)
     }
 
     // MARK: - Screen Recording Permission & Install Recovery
@@ -510,6 +765,15 @@ final class AppViewModel: ObservableObject {
     }
 
     func toggleRecordingPause() async {
+        if settings.captureMode == .record || captureCoordinator.state.isRecordingSessionActive {
+            if captureCoordinator.state.isActivelyRecording {
+                captureCoordinator.pauseRecording()
+            } else if captureCoordinator.state.isRecordingPaused {
+                captureCoordinator.resumeRecording()
+            }
+            return
+        }
+
         if captureCoordinator.isPaused {
             captureCoordinator.resumeBuffering()
         } else if captureCoordinator.state.isActivelyBuffering {
@@ -521,6 +785,12 @@ final class AppViewModel: ObservableObject {
 
     func saveClipNow() async {
         guard launchServicesEnabled else { return }
+
+        if settings.captureMode == .record || captureCoordinator.state.isRecordingSessionActive {
+            _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
+            showToast(.warning, "Switch to Replay mode to save instant replay clips")
+            return
+        }
 
         if isPrivacyLocked {
             _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
@@ -563,24 +833,40 @@ final class AppViewModel: ObservableObject {
     // MARK: - Settings Mutations
 
     func updateFPS(_ fps: CaptureFPS) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing FPS.")
+            return
+        }
         guard settings.fps != fps else { return }
         settings.fps = fps
         persistAndApplyCaptureChange(requiresStreamRestart: true)
     }
 
     func updateResolutionCap(_ cap: ResolutionCap) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing resolution cap.")
+            return
+        }
         guard settings.resolutionCap != cap else { return }
         settings.resolutionCap = cap
         persistAndApplyCaptureChange(requiresStreamRestart: true)
     }
 
     func updateQuality(_ quality: QualityPreset) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing quality preset.")
+            return
+        }
         guard settings.quality != quality else { return }
         settings.quality = quality
         persistAndApplyCaptureChange(requiresStreamRestart: true)
     }
 
     func updateCodec(_ codec: VideoCodecChoice) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing video codec.")
+            return
+        }
         guard settings.codec != codec else { return }
         settings.codec = codec
         persistAndApplyCaptureChange(requiresStreamRestart: true)
@@ -612,6 +898,10 @@ final class AppViewModel: ObservableObject {
 
     func updateSaveHotKey(_ shortcut: HotKeyShortcut?) {
         guard let shortcut else { return }
+        if let conflictName = conflictingHotKeySlotName(for: shortcut, excluding: .saveClip) {
+            showToast(.warning, "\(shortcut.displayString) is already assigned to \(conflictName) — choose a different shortcut.")
+            return
+        }
         settings.saveHotKey = shortcut
         settingsStore.save(settings)
         guard launchServicesEnabled else { return }
@@ -625,6 +915,11 @@ final class AppViewModel: ObservableObject {
     }
 
     func updateTogglePauseHotKey(_ shortcut: HotKeyShortcut?) {
+        if let shortcut,
+           let conflictName = conflictingHotKeySlotName(for: shortcut, excluding: .togglePause) {
+            showToast(.warning, "\(shortcut.displayString) is already assigned to \(conflictName) — choose a different shortcut.")
+            return
+        }
         settings.togglePauseHotKey = shortcut
         settingsStore.save(settings)
         guard launchServicesEnabled else { return }
@@ -640,6 +935,35 @@ final class AppViewModel: ObservableObject {
             hotKeyManager.unregister(slot: .togglePause)
             showToast(.info, "Pause/Resume hotkey cleared")
         }
+    }
+
+    func updateToggleRecordHotKey(_ shortcut: HotKeyShortcut?) {
+        if let shortcut,
+           let conflictName = conflictingHotKeySlotName(for: shortcut, excluding: .toggleRecord) {
+            showToast(.warning, "\(shortcut.displayString) is already assigned to \(conflictName) — choose a different shortcut.")
+            return
+        }
+        settings.toggleRecordHotKey = shortcut
+        settingsStore.save(settings)
+        guard launchServicesEnabled else { return }
+        if let shortcut {
+            if !hotKeyManager.register(shortcut: shortcut, for: .toggleRecord) {
+                showToast(.error, "Could not register record hotkey \(shortcut.displayString).")
+            } else if HotKeyManager.isSystemSymbolicConflict(shortcut) {
+                showToast(.warning, "Record hotkey \(shortcut.displayString) overlaps a macOS system shortcut.")
+            } else {
+                showToast(.success, "Record hotkey updated to \(shortcut.displayString)")
+            }
+        } else {
+            hotKeyManager.unregister(slot: .toggleRecord)
+            showToast(.info, "Record hotkey cleared")
+        }
+    }
+
+    func updateRecordHotKeyBehavior(_ behavior: RecordHotKeyBehavior) {
+        guard settings.recordHotKeyBehavior != behavior else { return }
+        settings.recordHotKeyBehavior = behavior
+        settingsStore.save(settings)
     }
 
     func updatePlaySoundOnSave(_ enabled: Bool) {
@@ -716,6 +1040,10 @@ final class AppViewModel: ObservableObject {
     // MARK: - Microphone Controls
 
     func toggleMicrophone() {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before enabling or disabling microphone capture.")
+            return
+        }
         let nextEnabled = !settings.recordMicrophone
         settings.recordMicrophone = nextEnabled
         settingsStore.save(settings)
@@ -775,6 +1103,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func selectMicrophone(id: String?) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before switching microphone devices.")
+            return
+        }
         let normalized: String? = (id == nil || id == MicrophoneDeviceOption.systemDefaultID) ? nil : id
         guard settings.selectedMicrophoneID != normalized else { return }
         settings.selectedMicrophoneID = normalized
@@ -792,6 +1124,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func setSeparateAudioTracks(_ enabled: Bool) {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing separate audio track layout.")
+            return
+        }
         guard settings.separateAudioTracksInMaster != enabled else { return }
         settings.separateAudioTracksInMaster = enabled
         settingsStore.save(settings)
@@ -815,6 +1151,10 @@ final class AppViewModel: ObservableObject {
             let granted = await self.captureCoordinator.microphoneEngine.requestPermissionIfNeeded()
             self.captureCoordinator.microphoneEngine.refreshDevices()
             if granted {
+                if self.areRecordingLockedSettingsDisabled {
+                    self.showToast(.info, "Microphone access granted — stop active recording to enable commentary.")
+                    return
+                }
                 if !self.settings.recordMicrophone {
                     self.settings.recordMicrophone = true
                     self.settingsStore.save(self.settings)
@@ -918,9 +1258,13 @@ final class AppViewModel: ObservableObject {
     }
 
     func chooseOutputFolder() {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before changing the output folder.")
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = "Choose Backbuffer Clip Folder"
-        panel.message = "Backbuffer stores untouched originals in Masters/ and Discord copies in Shared/."
+        panel.message = "Backbuffer stores replay clips in Masters/, continuous recordings in Recordings/, and Discord copies in Shared/."
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
@@ -933,6 +1277,7 @@ final class AppViewModel: ObservableObject {
             if launchServicesEnabled {
                 do {
                     libraryStore = try ClipLibraryStore(settings: settings)
+                    captureCoordinator.refreshAvailableDiskSpace(for: settings)
                     Task { [weak self] in
                         await self?.reloadClips()
                     }
@@ -945,6 +1290,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func resetSettingsToDefault() {
+        guard !areRecordingLockedSettingsDisabled else {
+            showToast(.warning, "Stop active recording before resetting settings.")
+            return
+        }
         let previous = settings
         settings = settingsStore.reset()
         estimate = SettingsStore.estimate(for: settings, targetPixelSize: activePixelSizeHint)
@@ -952,24 +1301,22 @@ final class AppViewModel: ObservableObject {
         guard launchServicesEnabled else { return }
         saveSoundStore.removeCustomSound(storedFilename: previous.customSaveSoundStoredFilename)
         saveCuePlayer.stop()
-        if previous.saveHotKey != settings.saveHotKey {
-            _ = hotKeyManager.register(shortcut: settings.saveHotKey, for: .saveClip)
-        }
-        if let pauseKey = settings.togglePauseHotKey {
-            _ = hotKeyManager.register(shortcut: pauseKey, for: .togglePause)
-        } else {
-            hotKeyManager.unregister(slot: .togglePause)
-        }
+        registerConfiguredHotKeys(showConflictToasts: false)
         libraryStore = try? ClipLibraryStore(settings: settings)
+        captureCoordinator.refreshAvailableDiskSpace(for: settings)
         refreshDiscoveredApps()
         Task { [weak self] in
             guard let self else { return }
             await self.reloadClips()
             await self.captureCoordinator.applyMicrophoneSettings(self.settings)
             await self.captureCoordinator.applyPrivacySettings(self.settings)
-            if self.captureCoordinator.state.isActivelyBuffering,
-               let target = self.captureCoordinator.activeTarget {
+            if self.settings.captureMode == .record {
+                await self.captureCoordinator.enterRecordIdleMode(settings: self.settings)
+            } else if self.captureCoordinator.state.isActivelyBuffering,
+                      let target = self.captureCoordinator.activeTarget {
                 try? await self.captureCoordinator.startCapture(target: target, settings: self.settings)
+            } else {
+                await self.refreshTargetsAndAutoStart()
             }
         }
         showToast(.info, "Settings reset to Balanced defaults")
@@ -984,7 +1331,8 @@ final class AppViewModel: ObservableObject {
 
         do {
             let store = try ensureLibraryStore()
-            let loaded = try await store.loadClips(activeCap: settings.shareCap)
+            let excludedURLs: Set<URL> = captureCoordinator.activeRecordingURL.map { [$0] } ?? []
+            let loaded = try await store.loadClips(activeCap: settings.shareCap, excludingURLs: excludedURLs)
             clips = loaded
 
             if let targetURL = selectingMasterURL?.standardizedFileURL,
@@ -1079,16 +1427,22 @@ final class AppViewModel: ObservableObject {
 
     func revealMaster(_ record: ClipPairRecord) {
         guard launchServicesEnabled else {
-            showToast(.info, "Revealed Masters/\(record.masterURL.lastPathComponent) in Finder")
+            let folder = record.kind == .recording ? "Recordings" : "Masters"
+            showToast(.info, "Revealed \(folder)/\(record.masterURL.lastPathComponent) in Finder")
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([record.masterURL])
     }
 
+    func trimSelectedClipLossless() async {
+        await saveMasterTrim()
+    }
+
     func saveMasterTrim() async {
         guard let clip = selectedClip else { return }
         guard launchServicesEnabled else {
-            showToast(.success, "Saved lossless trim to Masters/")
+            let folder = clip.kind == .recording ? "Recordings/" : "Masters/"
+            showToast(.success, "Saved lossless trim to \(folder)")
             return
         }
 
@@ -1097,16 +1451,21 @@ final class AppViewModel: ObservableObject {
 
         do {
             let store = try ensureLibraryStore()
-            let outputURL = store.nextTrimMasterURL(from: clip.masterURL, range: trimRange)
+            let outputURL = store.nextTrimURL(for: clip, range: trimRange)
             _ = try await ClipTrimmer.trimLossless(
                 masterURL: clip.masterURL,
                 range: trimRange,
                 outputURL: outputURL
             )
-            showToast(.success, "Saved lossless trim: \(outputURL.lastPathComponent)")
+            if clip.kind == .recording {
+                showToast(.success, "Saved trimmed recording: \(outputURL.lastPathComponent)")
+            } else {
+                showToast(.success, "Saved lossless trim: \(outputURL.lastPathComponent)")
+            }
             await reloadClips(selectingMasterURL: outputURL)
 
-            if settings.shareCap != .off,
+            if clip.kind == .clip,
+               settings.shareCap != .off,
                let newRecord = clips.first(where: { $0.masterURL.standardizedFileURL == outputURL.standardizedFileURL }),
                case .overNewCap = newRecord.shareStatus {
                 scheduleBackgroundShareCompression(for: newRecord)
@@ -1196,7 +1555,8 @@ final class AppViewModel: ObservableObject {
         appListFilter: AppListFilter = .all,
         activeCaptureSummary: String? = nil,
         installIssueOverride: AppInstallLocationIssue? = nil,
-        bundleReplacedOverride: Bool? = nil
+        bundleReplacedOverride: Bool? = nil,
+        availableDiskBytesOverride: Int64? = nil
     ) -> AppViewModel {
         let vm = AppViewModel(settingsStore: SettingsStore(userDefaults: UserDefaults(suiteName: "io.malachiteore.backbuffer.preview") ?? .standard), launchServices: false)
         vm.settings = settings
@@ -1216,6 +1576,7 @@ final class AppViewModel: ObservableObject {
         vm.previewCaptureSummaryOverride = activeCaptureSummary
         vm.previewInstallIssueOverride = installIssueOverride
         vm.previewBundleReplacedOverride = bundleReplacedOverride
+        vm.previewAvailableDiskBytesOverride = availableDiskBytesOverride
         vm.toast = toast
         vm.selectedSettingsTab = selectedSettingsTab
         vm.discoveredApps = previewApps
@@ -1230,6 +1591,57 @@ final class AppViewModel: ObservableObject {
     }
 
     // MARK: - Private Helpers
+
+    private static func shortcutsCollide(_ lhs: HotKeyShortcut, _ rhs: HotKeyShortcut) -> Bool {
+        lhs.keyCode == rhs.keyCode && lhs.carbonModifiers == rhs.carbonModifiers
+    }
+
+    private func conflictingHotKeySlotName(for shortcut: HotKeyShortcut, excluding slot: HotKeySlot) -> String? {
+        if slot != .saveClip && Self.shortcutsCollide(settings.saveHotKey, shortcut) {
+            return "Save Replay Clip"
+        }
+        if slot != .togglePause, let pauseKey = settings.togglePauseHotKey, Self.shortcutsCollide(pauseKey, shortcut) {
+            return "Pause / Resume Capture"
+        }
+        if slot != .toggleRecord, let recordKey = settings.toggleRecordHotKey, Self.shortcutsCollide(recordKey, shortcut) {
+            return "Start / Stop Recording"
+        }
+        return nil
+    }
+
+    private func registerConfiguredHotKeys(showConflictToasts: Bool) {
+        if !hotKeyManager.register(shortcut: settings.saveHotKey, for: .saveClip), showConflictToasts {
+            showToast(.warning, "Hotkey \(settings.saveHotKey.displayString) conflict — pick another in Shortcuts & Mic.")
+        }
+
+        if let pauseHotKey = settings.togglePauseHotKey {
+            if Self.shortcutsCollide(pauseHotKey, settings.saveHotKey) {
+                hotKeyManager.unregister(slot: .togglePause)
+                if showConflictToasts {
+                    showToast(.warning, "Pause hotkey \(pauseHotKey.displayString) collides with Save Clip — pick another in Shortcuts & Mic.")
+                }
+            } else if !hotKeyManager.register(shortcut: pauseHotKey, for: .togglePause), showConflictToasts {
+                showToast(.warning, "Pause hotkey \(pauseHotKey.displayString) conflict — pick another in Shortcuts & Mic.")
+            }
+        } else {
+            hotKeyManager.unregister(slot: .togglePause)
+        }
+
+        if let recordHotKey = settings.toggleRecordHotKey {
+            let collidesWithSave = Self.shortcutsCollide(recordHotKey, settings.saveHotKey)
+            let collidesWithPause = settings.togglePauseHotKey.map { Self.shortcutsCollide(recordHotKey, $0) } ?? false
+            if collidesWithSave || collidesWithPause {
+                hotKeyManager.unregister(slot: .toggleRecord)
+                if showConflictToasts {
+                    showToast(.warning, "Record hotkey \(recordHotKey.displayString) collides with another shortcut — pick another in Shortcuts & Mic.")
+                }
+            } else if !hotKeyManager.register(shortcut: recordHotKey, for: .toggleRecord), showConflictToasts {
+                showToast(.warning, "Record hotkey \(recordHotKey.displayString) conflict — pick another in Shortcuts & Mic.")
+            }
+        } else {
+            hotKeyManager.unregister(slot: .toggleRecord)
+        }
+    }
 
     private func rememberApp(bundleIdentifier: String, displayName: String) {
         if let idx = settings.rememberedApps.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier }) {

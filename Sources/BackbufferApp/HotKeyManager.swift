@@ -26,6 +26,7 @@ private func runHotKeySyncOnMainActor<T: Sendable>(_ operation: @MainActor () ->
 enum HotKeySlot: UInt32, CaseIterable, Hashable, Sendable {
     case saveClip = 1
     case togglePause = 2
+    case toggleRecord = 3
 }
 
 private final class HotKeyCallbackContext: @unchecked Sendable {

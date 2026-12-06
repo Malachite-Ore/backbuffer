@@ -75,13 +75,13 @@ enum PreviewRenderer {
             title: "Backbuffer — Studio Settings",
             subtitle: "VideoToolbox · Dual Storage · Live Estimator",
             width: 780,
-            height: 582
+            height: 604
         ) {
             SettingsWindowView(viewModel: sample.settingsVideoViewModel, isStaticPreview: true)
         }
         try renderPNG(
             view: settingsView,
-            size: CGSize(width: 780, height: 620),
+            size: CGSize(width: 780, height: 642),
             to: directoryURL.appendingPathComponent("settings_preview.png")
         )
 
@@ -103,25 +103,25 @@ enum PreviewRenderer {
         // 5. Settings Preview (Shortcuts & Microphone)
         let shortcutsMicView = windowChromeFrame(
             title: "Backbuffer — Shortcuts & Microphone",
-            subtitle: "F-Key Hotkeys · Save Sound · NLE Stems",
+            subtitle: "Global Hotkeys · Record Behavior · NLE Stems",
             width: 780,
-            height: 648
+            height: 922
         ) {
             SettingsWindowView(viewModel: sample.shortcutsMicViewModel, isStaticPreview: true)
         }
         try renderPNG(
             view: shortcutsMicView,
-            size: CGSize(width: 780, height: 686),
+            size: CGSize(width: 780, height: 960),
             to: directoryURL.appendingPathComponent("shortcuts_mic_preview.png")
         )
 
-        // 6. Menu Bar Popover Preview
+        // 6. Menu Bar Popover Preview (Replay Mode)
         let menuBarView = menuBarShowcaseFrame {
             MenuBarPopoverView(viewModel: sample.menuBarViewModel)
         }
         try renderPNG(
             view: menuBarView,
-            size: CGSize(width: 380, height: 540),
+            size: CGSize(width: 380, height: 600),
             to: directoryURL.appendingPathComponent("menubar_preview.png")
         )
 
@@ -142,6 +142,57 @@ enum PreviewRenderer {
             view: permissionRecoveryView,
             size: CGSize(width: 1160, height: 720),
             to: directoryURL.appendingPathComponent("permission_recovery_preview.png")
+        )
+
+        // 8. Menu Bar Popover Preview (Active Record Mode)
+        let menuBarRecordView = menuBarShowcaseFrame(
+            statusTitle: "REC 04:12 · 184.2 MB",
+            isRecordingAccent: true
+        ) {
+            MenuBarPopoverView(viewModel: sample.menuBarRecordViewModel)
+        }
+        try renderPNG(
+            view: menuBarRecordView,
+            size: CGSize(width: 380, height: 600),
+            to: directoryURL.appendingPathComponent("menubar_record_preview.png")
+        )
+
+        // 9. Hub Clip Library Preview (Active Record Mode + Recordings)
+        let hubRecordView = windowChromeFrame(
+            title: "Backbuffer — Record Mode & Library",
+            subtitle: "Fragmented MP4 · Recordings/ + Masters/",
+            width: 1160,
+            height: 682
+        ) {
+            LibraryTrimmerWindowView(
+                viewModel: sample.hubRecordViewModel,
+                initialMode: .hub,
+                isStaticPreview: true
+            )
+        }
+        try renderPNG(
+            view: hubRecordView,
+            size: CGSize(width: 1160, height: 720),
+            to: directoryURL.appendingPathComponent("hub_record_preview.png")
+        )
+
+        // 10. Trimmer Theatre Preview (Recording Item)
+        let trimmerRecordingView = windowChromeFrame(
+            title: "Backbuffer — Recording Trimmer",
+            subtitle: "Lossless Trim to Recordings/ · On-Demand Share Export",
+            width: 1160,
+            height: 702
+        ) {
+            LibraryTrimmerWindowView(
+                viewModel: sample.trimmerRecordingViewModel,
+                initialMode: .trimmer,
+                isStaticPreview: true
+            )
+        }
+        try renderPNG(
+            view: trimmerRecordingView,
+            size: CGSize(width: 1160, height: 740),
+            to: directoryURL.appendingPathComponent("trimmer_recording_preview.png")
         )
     }
 
@@ -208,7 +259,7 @@ enum PreviewRenderer {
 
                 Spacer()
 
-                StatusPill(text: "v1.2.2", tone: .neutral, fontSize: 10)
+                StatusPill(text: "v1.3.0", tone: .neutral, fontSize: 10)
             }
             .padding(.horizontal, 14)
             .frame(height: 38)
@@ -231,6 +282,8 @@ enum PreviewRenderer {
     }
 
     private static func menuBarShowcaseFrame<Content: View>(
+        statusTitle: String = "Backbuffer",
+        isRecordingAccent: Bool = false,
         @ViewBuilder popover: () -> Content
     ) -> some View {
         ZStack(alignment: .top) {
@@ -252,11 +305,11 @@ enum PreviewRenderer {
                         Circle()
                             .fill(Theme.crimson)
                             .frame(width: 7, height: 7)
-                        Image(systemName: "record.circle")
+                        Image(systemName: isRecordingAccent ? "record.circle.fill" : "record.circle")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Theme.amber)
-                        Text("Backbuffer")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(isRecordingAccent ? Theme.crimson : Theme.amber)
+                        Text(verbatim: statusTitle)
+                            .font(isRecordingAccent ? Theme.mono(11, weight: .bold) : .system(size: 11.5, weight: .semibold))
                             .foregroundColor(Theme.textPrimary)
                     }
                     .padding(.horizontal, 9)
@@ -267,7 +320,10 @@ enum PreviewRenderer {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Theme.amber.opacity(0.65), lineWidth: 1)
+                            .strokeBorder(
+                                (isRecordingAccent ? Theme.crimson : Theme.amber).opacity(0.65),
+                                lineWidth: 1
+                            )
                     )
 
                     Text("Wi-Fi  100%  Sun 22:15")
@@ -302,15 +358,20 @@ enum PreviewRenderer {
         let shortcutsMicViewModel: AppViewModel
         let menuBarViewModel: AppViewModel
         let permissionRecoveryViewModel: AppViewModel
+        let menuBarRecordViewModel: AppViewModel
+        let hubRecordViewModel: AppViewModel
+        let trimmerRecordingViewModel: AppViewModel
     }
 
     private static func buildSampleViewModel() -> SampleBundle {
         let now = Date(timeIntervalSince1970: 1_794_780_848) // Nov 15, 2026
         let mastersDir = URL(fileURLWithPath: "/Users/player/Movies/Backbuffer/Masters", isDirectory: true)
         let sharedDir = URL(fileURLWithPath: "/Users/player/Movies/Backbuffer/Shared", isDirectory: true)
+        let recordingsDir = URL(fileURLWithPath: "/Users/player/Movies/Backbuffer/Recordings", isDirectory: true)
 
         let valorantMaster = mastersDir.appendingPathComponent("Backbuffer_2026-11-15_22-14-08.mp4")
         let valorantShare = sharedDir.appendingPathComponent("Backbuffer_2026-11-15_22-14-08_share.mp4")
+        let fullSessionRecording = recordingsDir.appendingPathComponent("Recording_2026-11-15_21-05-12.mp4")
         let minecraftMaster = mastersDir.appendingPathComponent("Backbuffer_2026-11-15_21-48-19.mp4")
         let eldenMaster = mastersDir.appendingPathComponent("Backbuffer_2026-11-15_20-32-55.mp4")
         let eldenShare = sharedDir.appendingPathComponent("Backbuffer_2026-11-15_20-32-55_share.mp4")
@@ -328,7 +389,22 @@ enum PreviewRenderer {
                 codecName: "HEVC",
                 masterBytes: 38_100_000,
                 shareStatus: .compressed(bytes: 18_400_000),
-                displayTitle: "Valorant — Ascent 1v4 Clutch"
+                displayTitle: "Valorant — Ascent 1v4 Clutch",
+                kind: .clip
+            ),
+            ClipPairRecord(
+                masterURL: fullSessionRecording,
+                shareURL: nil,
+                createdAt: now.addingTimeInterval(-920),
+                durationSeconds: 1842.0,
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codecName: "HEVC",
+                masterBytes: 1_240_000_000,
+                shareStatus: .disabled,
+                displayTitle: "Minecraft — Full Ranked Session",
+                kind: .recording
             ),
             ClipPairRecord(
                 masterURL: minecraftMaster,
@@ -341,7 +417,8 @@ enum PreviewRenderer {
                 codecName: "HEVC",
                 masterBytes: 17_500_000,
                 shareStatus: .fitsDirectly,
-                displayTitle: "Minecraft — Ender Pearl Trap"
+                displayTitle: "Minecraft — Ender Pearl Trap",
+                kind: .clip
             ),
             ClipPairRecord(
                 masterURL: eldenMaster,
@@ -354,7 +431,8 @@ enum PreviewRenderer {
                 codecName: "HEVC",
                 masterBytes: 64_200_000,
                 shareStatus: .overNewCap(bytes: 28_600_000),
-                displayTitle: "Elden Ring — Malenia No-Hit"
+                displayTitle: "Elden Ring — Malenia No-Hit",
+                kind: .clip
             ),
             ClipPairRecord(
                 masterURL: rocketMaster,
@@ -367,20 +445,31 @@ enum PreviewRenderer {
                 codecName: "H.264",
                 masterBytes: 9_800_000,
                 shareStatus: .fitsDirectly,
-                displayTitle: "Rocket League — OT Ceiling Shot"
+                displayTitle: "Rocket League — OT Ceiling Shot",
+                kind: .clip
             )
         ]
 
         let thumbs: [String: NSImage] = [
             clips[0].id: makeGameSceneArtwork(theme: .valorant, phase: 0.45, width: 640, height: 360),
-            clips[1].id: makeGameSceneArtwork(theme: .minecraft, phase: 0.35, width: 640, height: 360),
-            clips[2].id: makeGameSceneArtwork(theme: .eldenRing, phase: 0.60, width: 640, height: 360),
-            clips[3].id: makeGameSceneArtwork(theme: .rocketLeague, phase: 0.50, width: 640, height: 360)
+            clips[1].id: makeGameSceneArtwork(theme: .minecraft, phase: 0.72, width: 640, height: 360),
+            clips[2].id: makeGameSceneArtwork(theme: .minecraft, phase: 0.35, width: 640, height: 360),
+            clips[3].id: makeGameSceneArtwork(theme: .eldenRing, phase: 0.60, width: 640, height: 360),
+            clips[4].id: makeGameSceneArtwork(theme: .rocketLeague, phase: 0.50, width: 640, height: 360)
         ]
 
         let valorantFilmstrip: [NSImage] = (0..<10).map { idx in
             makeGameSceneArtwork(
                 theme: .valorant,
+                phase: Double(idx) / 9.0,
+                width: 240,
+                height: 135
+            )
+        }
+
+        let minecraftFilmstrip: [NSImage] = (0..<10).map { idx in
+            makeGameSceneArtwork(
+                theme: .minecraft,
                 phase: Double(idx) / 9.0,
                 width: 240,
                 height: 135
@@ -499,8 +588,14 @@ enum PreviewRenderer {
             privacyMode: .strictAllowlist,
             allowedAppBundleIDs: allowedIDs,
             blockedAppBundleIDs: [],
-            rememberedApps: rememberedApps
+            rememberedApps: rememberedApps,
+            captureMode: .replay,
+            toggleRecordHotKey: .defaultToggleRecord,
+            recordHotKeyBehavior: .strictModeSeparation
         )
+
+        var recordSettings = baseSettings
+        recordSettings.captureMode = .record
 
         let hubVM = AppViewModel.makePreviewSample(
             settings: baseSettings,
@@ -644,6 +739,69 @@ enum PreviewRenderer {
             bundleReplacedOverride: false
         )
 
+        let menuBarRecordVM = AppViewModel.makePreviewSample(
+            settings: recordSettings,
+            clips: clips,
+            selectedClipID: clips[1].id,
+            trimRange: TrimRange(startSeconds: 120.0, endSeconds: 210.0),
+            playheadSeconds: 145.0,
+            thumbnailsByClipID: thumbs,
+            filmstripByClipID: [clips[0].id: valorantFilmstrip, clips[1].id: minecraftFilmstrip],
+            targetOptions: targets,
+            selectedTargetID: targets[1].id,
+            captureState: .recording(elapsedSeconds: 252.0, fileBytes: 184_200_000),
+            toast: nil,
+            selectedSettingsTab: .shortcutsAndMic,
+            previewApps: sampleApps,
+            previewMicDevices: sampleMics,
+            previewMicLevel: 0.72,
+            previewMicPermission: .authorized,
+            activeCaptureSummary: "Recording VALORANT (5s fMP4)",
+            availableDiskBytesOverride: 48_200_000_000
+        )
+
+        let hubRecordVM = AppViewModel.makePreviewSample(
+            settings: recordSettings,
+            clips: clips,
+            selectedClipID: clips[1].id,
+            trimRange: TrimRange(startSeconds: 120.0, endSeconds: 210.0),
+            playheadSeconds: 145.0,
+            thumbnailsByClipID: thumbs,
+            filmstripByClipID: [clips[0].id: valorantFilmstrip, clips[1].id: minecraftFilmstrip],
+            targetOptions: targets,
+            selectedTargetID: targets[1].id,
+            captureState: .recording(elapsedSeconds: 252.0, fileBytes: 184_200_000),
+            toast: nil,
+            selectedSettingsTab: .videoAndStorage,
+            previewApps: sampleApps,
+            previewMicDevices: sampleMics,
+            previewMicLevel: 0.72,
+            previewMicPermission: .authorized,
+            activeCaptureSummary: "Recording VALORANT",
+            availableDiskBytesOverride: 48_200_000_000
+        )
+
+        let trimmerRecordingVM = AppViewModel.makePreviewSample(
+            settings: recordSettings,
+            clips: clips,
+            selectedClipID: clips[1].id,
+            trimRange: TrimRange(startSeconds: 180.0, endSeconds: 315.0),
+            playheadSeconds: 212.4,
+            thumbnailsByClipID: thumbs,
+            filmstripByClipID: [clips[0].id: valorantFilmstrip, clips[1].id: minecraftFilmstrip],
+            targetOptions: targets,
+            selectedTargetID: targets[1].id,
+            captureState: .recordIdle,
+            toast: ToastBanner(tone: .success, message: "Saved recording Recording_2026-11-15_21-05-12.mp4 (1.24 GB)"),
+            selectedSettingsTab: .videoAndStorage,
+            previewApps: sampleApps,
+            previewMicDevices: sampleMics,
+            previewMicLevel: 0.0,
+            previewMicPermission: .authorized,
+            activeCaptureSummary: "Ready to Record",
+            availableDiskBytesOverride: 48_200_000_000
+        )
+
         return SampleBundle(
             hubViewModel: hubVM,
             trimmerViewModel: trimmerVM,
@@ -651,7 +809,10 @@ enum PreviewRenderer {
             privacyAppsViewModel: privacyAppsVM,
             shortcutsMicViewModel: shortcutsMicVM,
             menuBarViewModel: menuBarVM,
-            permissionRecoveryViewModel: permissionRecoveryVM
+            permissionRecoveryViewModel: permissionRecoveryVM,
+            menuBarRecordViewModel: menuBarRecordVM,
+            hubRecordViewModel: hubRecordVM,
+            trimmerRecordingViewModel: trimmerRecordingVM
         )
     }
 

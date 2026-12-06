@@ -33,9 +33,16 @@ struct BackbufferMain {
 @MainActor
 final class BackbufferAppDelegate: NSObject, NSApplicationDelegate {
     let viewModel = AppViewModel(launchServices: true)
+    private var didReplyToTerminate = false
 
     override init() {
         super.init()
+    }
+
+    private func replyToTerminateOnce() {
+        guard !didReplyToTerminate else { return }
+        didReplyToTerminate = true
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     nonisolated func applicationDidFinishLaunching(_ notification: Notification) {
@@ -48,6 +55,39 @@ final class BackbufferAppDelegate: NSObject, NSApplicationDelegate {
 
     nonisolated func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    nonisolated func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let isRecordingActive: Bool
+        if #available(macOS 14.0, *) {
+            isRecordingActive = MainActor.assumeIsolated { self.viewModel.isRecordingSessionActive }
+        } else {
+            precondition(Thread.isMainThread)
+            typealias YesActor = @MainActor () -> Bool
+            typealias NoActor = () -> Bool
+            let op: YesActor = { self.viewModel.isRecordingSessionActive }
+            isRecordingActive = withoutActuallyEscaping(op) { fn in
+                unsafeBitCast(fn, to: NoActor.self)()
+            }
+        }
+
+        guard isRecordingActive else {
+            return .terminateNow
+        }
+
+        Task { @MainActor in
+            self.didReplyToTerminate = false
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                self.replyToTerminateOnce()
+            }
+
+            await self.viewModel.finalizeActiveRecordingForQuit()
+            timeoutTask.cancel()
+            self.replyToTerminateOnce()
+        }
+
+        return .terminateLater
     }
 }
 
@@ -85,16 +125,47 @@ private struct CaptureMenuCommands: Commands {
         // Keep Capture menu items free of hardcoded .keyboardShortcut overrides so
         // HotKeyManager's user-configured shortcuts never collide with NSMenu shortcuts.
         CommandMenu("Capture") {
+            Button(viewModel.settings.captureMode == .record ? "Switch to Replay Mode" : "Switch to Record Mode") {
+                Task {
+                    let nextMode: CaptureMode = (viewModel.settings.captureMode == .record) ? .replay : .record
+                    await viewModel.switchCaptureMode(to: nextMode)
+                }
+            }
+            .disabled(viewModel.effectiveCaptureState == .finalizingRecording)
+
+            Divider()
+
             Button("Save Replay Clip") {
                 Task {
                     await viewModel.saveClipNow()
                 }
             }
-            .disabled((!viewModel.effectiveCaptureState.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer) || viewModel.captureCoordinator.isSaving)
+            .disabled(
+                viewModel.settings.captureMode == .record
+                || viewModel.isRecordingSessionActive
+                || (!viewModel.effectiveCaptureState.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer)
+                || viewModel.captureCoordinator.isSaving
+            )
 
-            Button(viewModel.captureCoordinator.isPaused ? "Resume Buffering" : "Pause Buffering") {
+            Button(viewModel.isRecordingSessionActive ? "Stop Recording" : "Start Recording") {
                 Task {
-                    await viewModel.toggleRecordingPause()
+                    await viewModel.toggleRecordingStartStop()
+                }
+            }
+            .disabled(viewModel.effectiveCaptureState == .finalizingRecording)
+
+            if viewModel.settings.captureMode == .record || viewModel.isRecordingSessionActive {
+                Button(viewModel.effectiveCaptureState.isRecordingPaused ? "Resume Recording" : "Pause Recording") {
+                    Task {
+                        await viewModel.toggleRecordingPause()
+                    }
+                }
+                .disabled(!viewModel.effectiveCaptureState.isActivelyRecording && !viewModel.effectiveCaptureState.isRecordingPaused)
+            } else {
+                Button(viewModel.captureCoordinator.isPaused ? "Resume Buffering" : "Pause Buffering") {
+                    Task {
+                        await viewModel.toggleRecordingPause()
+                    }
                 }
             }
 
@@ -105,6 +176,7 @@ private struct CaptureMenuCommands: Commands {
                     await viewModel.refreshTargetsAndAutoStart()
                 }
             }
+            .disabled(viewModel.areRecordingLockedSettingsDisabled)
 
             Divider()
 
@@ -133,10 +205,45 @@ private struct MenuBarStatusLabel: View {
     @ObservedObject var viewModel: AppViewModel
 
     var body: some View {
-        Label {
-            Text("Backbuffer")
-        } icon: {
-            Image(systemName: systemImageName)
+        switch viewModel.effectiveCaptureState {
+        case .recording(let elapsed, let fileBytes):
+            HStack(spacing: 4) {
+                Image(systemName: "record.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.crimson)
+                Text(verbatim: "REC \(Self.formatMenuBarElapsed(elapsed)) · \(Self.formatMenuBarSize(fileBytes))")
+                    .font(Theme.mono(11, weight: .semibold))
+            }
+
+        case .recordingPaused(let elapsed, let fileBytes):
+            HStack(spacing: 4) {
+                Image(systemName: "pause.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(Theme.amber)
+                Text(verbatim: "PAUSED \(Self.formatMenuBarElapsed(elapsed)) · \(Self.formatMenuBarSize(fileBytes))")
+                    .font(Theme.mono(11, weight: .semibold))
+            }
+
+        case .recordingReconnecting(_, _, let elapsed, _):
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                Text(verbatim: "RECONNECT \(Self.formatMenuBarElapsed(elapsed))")
+                    .font(Theme.mono(11, weight: .semibold))
+            }
+
+        case .finalizingRecording:
+            HStack(spacing: 4) {
+                Image(systemName: "hourglass")
+                Text("SAVING...")
+                    .font(Theme.mono(11, weight: .semibold))
+            }
+
+        case .buffering, .reconnecting, .paused, .recordIdle, .awaitingAllowedApps, .permissionDenied, .error, .idle:
+            Label {
+                Text("Backbuffer")
+            } icon: {
+                Image(systemName: systemImageName)
+            }
         }
     }
 
@@ -144,16 +251,43 @@ private struct MenuBarStatusLabel: View {
         switch viewModel.effectiveCaptureState {
         case .buffering:
             return "record.circle.fill"
-        case .reconnecting:
+        case .reconnecting, .recordingReconnecting:
             return "arrow.triangle.2.circlepath"
         case .paused:
             return "pause.circle"
+        case .recording:
+            return "record.circle.fill"
+        case .recordingPaused:
+            return "pause.circle.fill"
+        case .finalizingRecording:
+            return "hourglass"
         case .awaitingAllowedApps:
             return "lock.shield"
         case .permissionDenied, .error:
             return "exclamationmark.circle"
-        case .idle:
+        case .idle, .recordIdle:
             return "record.circle"
         }
+    }
+
+    private static func formatMenuBarElapsed(_ seconds: Double) -> String {
+        let whole = max(0, Int(seconds.rounded(.down)))
+        let hours = whole / 3600
+        let mins = (whole % 3600) / 60
+        let secs = whole % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, mins, secs)
+        }
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    private static func formatMenuBarSize(_ bytes: Int64) -> String {
+        let safeBytes = max(Int64(0), bytes)
+        if safeBytes >= 1_000_000_000 {
+            let gb = Double(safeBytes) / 1_000_000_000.0
+            return String(format: "%.2f GB", gb)
+        }
+        let mb = Double(safeBytes) / 1_000_000.0
+        return "\(Int(mb.rounded())) MB"
     }
 }

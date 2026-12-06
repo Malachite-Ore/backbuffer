@@ -80,10 +80,26 @@ struct LibraryTrimmerWindowView: View {
         }
     }
 
+    private var isRecordMode: Bool {
+        viewModel.settings.captureMode == .record || viewModel.effectiveCaptureState.isRecordingSessionActive
+    }
+
+    private var libraryCountBadgeText: String {
+        let count = viewModel.filteredClips.count
+        switch viewModel.libraryKindFilter {
+        case .all:
+            return count == 1 ? "1 Item" : "\(count) Items"
+        case .clips:
+            return count == 1 ? "1 Clip" : "\(count) Clips"
+        case .recordings:
+            return count == 1 ? "1 Recording" : "\(count) Recordings"
+        }
+    }
+
     // MARK: - Top Toolbar
 
     private var topToolbar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "rectangle.stack.fill")
                     .font(.system(size: 15, weight: .semibold))
@@ -91,27 +107,59 @@ struct LibraryTrimmerWindowView: View {
                 Text("Backbuffer Library")
                     .font(.system(size: 15, weight: .bold))
                 StatusPill(
-                    text: "\(viewModel.clips.count) Clips",
+                    text: libraryCountBadgeText,
                     tone: .neutral,
                     fontSize: 10.5
                 )
             }
 
-            if let capBytes = viewModel.settings.shareCap.capBytes {
-                StatusPill(
-                    text: "Share Cap: \(capBytes / 1_000_000) MB",
-                    tone: .emerald,
-                    fontSize: 10.5
-                )
-            } else {
-                StatusPill(
-                    text: "Share Cap: Off",
-                    tone: .neutral,
-                    fontSize: 10.5
-                )
+            if viewModel.libraryKindFilter != .recordings {
+                if let capBytes = viewModel.settings.shareCap.capBytes {
+                    StatusPill(
+                        text: "Share Cap: \(capBytes / 1_000_000) MB",
+                        tone: .emerald,
+                        fontSize: 10.5
+                    )
+                } else {
+                    StatusPill(
+                        text: "Share Cap: Off",
+                        tone: .neutral,
+                        fontSize: 10.5
+                    )
+                }
             }
 
-            Spacer()
+            Spacer(minLength: 6)
+
+            // All | Clips | Recordings Filter Pill
+            HStack(spacing: 2) {
+                ForEach(LibraryKindFilter.allCases) { filter in
+                    let isSelected = viewModel.libraryKindFilter == filter
+                    Button {
+                        viewModel.libraryKindFilter = filter
+                    } label: {
+                        Text(filter.title)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .foregroundColor(isSelected ? Theme.amberInk : Theme.textSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(isSelected ? Theme.amber : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Theme.surfaceCard)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Theme.border, lineWidth: 1)
+            )
 
             // Search bar
             HStack(spacing: 6) {
@@ -121,27 +169,27 @@ struct LibraryTrimmerWindowView: View {
                 if isStaticPreview {
                     Text(
                         viewModel.librarySearchText.isEmpty
-                            ? "Filter clips, codec, resolution..."
+                            ? "Filter library..."
                             : viewModel.librarySearchText
                     )
-                    .font(.system(size: 12))
+                    .font(.system(size: 11.5))
                     .foregroundColor(
                         viewModel.librarySearchText.isEmpty
                             ? Theme.textMuted
                             : Theme.textPrimary
                     )
                     .lineLimit(1)
-                    .frame(width: 160, alignment: .leading)
+                    .frame(width: 126, alignment: .leading)
                 } else {
-                    TextField("Filter clips, codec, resolution...", text: $viewModel.librarySearchText)
+                    TextField("Filter library...", text: $viewModel.librarySearchText)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .foregroundColor(Theme.textPrimary)
-                        .frame(width: 160)
+                        .frame(width: 126)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Theme.surfaceCard)
@@ -164,7 +212,7 @@ struct LibraryTrimmerWindowView: View {
                                 .font(.system(size: 11.5, weight: displayMode == mode ? .semibold : .medium))
                         }
                         .foregroundColor(displayMode == mode ? Theme.amberInk : Theme.textSecondary)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -220,8 +268,56 @@ struct LibraryTrimmerWindowView: View {
 
     private var liveCaptureStrip: some View {
         let state = viewModel.effectiveCaptureState
+        let isLocked = viewModel.areRecordingLockedSettingsDisabled
 
         return HStack(spacing: 8) {
+            // Compact [ Replay | Record ] Mode Switch
+            HStack(spacing: 2) {
+                ForEach(CaptureMode.allCases) { mode in
+                    let isSelected = viewModel.settings.captureMode == mode
+                    let isRec = mode == .record
+                    Button {
+                        Task {
+                            await viewModel.switchCaptureMode(to: mode)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isRec ? "record.circle.fill" : "clock.arrow.circlepath")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(mode.displayName)
+                                .font(.system(size: 11, weight: isSelected ? .bold : .medium))
+                        }
+                        .foregroundColor(
+                            isSelected
+                                ? (isRec ? Color.white : Theme.amberInk)
+                                : Theme.textSecondary
+                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? (isRec ? Theme.crimson : Theme.amber)
+                                        : Color.clear
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Theme.surfaceSubtle)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Theme.border, lineWidth: 1)
+            )
+            .disabled(state == .finalizingRecording)
+            .opacity(state == .finalizingRecording ? 0.6 : 1.0)
+
             HStack(spacing: 7) {
                 Circle()
                     .fill(captureDotColor)
@@ -240,8 +336,9 @@ struct LibraryTrimmerWindowView: View {
                 let targetTitle = viewModel.selectedTargetOption?.title ?? "Main Display"
                 let targetIcon = viewModel.selectedTargetOption?.systemImageName ?? "display"
 
-                if isStaticPreview {
-                    targetSelectorPill(title: targetTitle, systemImage: targetIcon)
+                if isStaticPreview || isLocked {
+                    targetSelectorPill(title: targetTitle, systemImage: targetIcon, isLocked: isLocked)
+                        .help(isLocked ? "Stop recording to change capture target" : "")
                 } else {
                     Menu {
                         ForEach(viewModel.targetOptions) { option in
@@ -268,7 +365,7 @@ struct LibraryTrimmerWindowView: View {
                             }
                         }
                     } label: {
-                        targetSelectorPill(title: targetTitle, systemImage: targetIcon)
+                        targetSelectorPill(title: targetTitle, systemImage: targetIcon, isLocked: false)
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize(horizontal: true, vertical: false)
@@ -331,7 +428,7 @@ struct LibraryTrimmerWindowView: View {
                 }
                 .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
             } else {
-                // Allowed Apps quick jump
+                // Allowed Apps quick jump (live even while recording)
                 Button {
                     viewModel.openSettings(tab: .privacy)
                     openWindow(id: "settings")
@@ -350,7 +447,8 @@ struct LibraryTrimmerWindowView: View {
                 .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
                 .help("Configure which games and apps Backbuffer may record")
 
-                // Quick Mic mute/enable toggle
+                // Quick Mic mute/enable toggle (mute stays live; enable locked while recording)
+                let isMicEnableLocked = !viewModel.settings.recordMicrophone && isLocked
                 Button {
                     if !viewModel.settings.recordMicrophone {
                         viewModel.toggleMicrophone()
@@ -375,73 +473,183 @@ struct LibraryTrimmerWindowView: View {
                     }
                 }
                 .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
-                .help("Toggle microphone capture or mute")
+                .disabled(isMicEnableLocked)
+                .opacity(isMicEnableLocked ? 0.45 : 1.0)
+                .help(isMicEnableLocked ? "Stop recording to enable microphone" : "Toggle microphone capture or mute")
 
-                Button {
-                    Task {
-                        await viewModel.toggleRecordingPause()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: state.isActivelyBuffering ? "pause.fill" : "play.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(captureToggleTitle)
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                }
-                .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
-
-                if isStaticPreview {
-                    HStack(spacing: 5) {
-                        Text("Save")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(Theme.textMuted)
-                        Text(verbatim: viewModel.settings.saveHotKey.displayString)
-                            .font(Theme.mono(11, weight: .bold))
-                            .foregroundColor(Theme.amber)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Theme.surfaceElevated)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Theme.borderStrong, lineWidth: 1)
-                    )
+                if isRecordMode {
+                    recordStripControls(for: state)
                 } else {
-                    HotKeyRecorderControl(
-                        title: "Save",
-                        shortcut: viewModel.settings.saveHotKey,
-                        allowClear: false,
-                        compact: true
-                    ) { newShortcut in
-                        if let newShortcut {
-                            viewModel.updateSaveHotKey(newShortcut)
-                        }
-                    }
+                    replayStripControls(for: state)
                 }
-
-                Button {
-                    Task {
-                        await viewModel.saveClipNow()
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "square.and.arrow.down.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("Save Clip")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                }
-                .buttonStyle(AmberCTAButtonStyle(compact: true))
-                .disabled((!state.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer) || viewModel.captureCoordinator.isSaving)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(Theme.surfaceCard)
+    }
+
+    @ViewBuilder
+    private func recordStripControls(for state: CaptureState) -> some View {
+        switch state {
+        case .recording, .recordingPaused, .recordingReconnecting:
+            let isPaused = state.isRecordingPaused
+            let isReconnecting: Bool = {
+                if case .recordingReconnecting = state { return true }
+                return false
+            }()
+
+            Button {
+                Task {
+                    await viewModel.toggleRecordingPause()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(isPaused ? "Resume" : "Pause")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+            }
+            .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+            .disabled(isReconnecting)
+            .opacity(isReconnecting ? 0.55 : 1.0)
+
+            Button {
+                Task {
+                    await viewModel.stopRecordingNow()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("Stop Recording")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(LibraryCrimsonCTAButtonStyle(compact: true))
+
+        case .finalizingRecording:
+            Button {} label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("Saving...")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+            .disabled(true)
+
+        case .idle, .buffering, .reconnecting, .paused, .recordIdle, .awaitingAllowedApps, .permissionDenied, .error:
+            if isStaticPreview {
+                HStack(spacing: 5) {
+                    Text("Rec")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Theme.textMuted)
+                    Text(verbatim: viewModel.settings.toggleRecordHotKey?.displayString ?? "Off")
+                        .font(Theme.mono(11, weight: .bold))
+                        .foregroundColor(Theme.crimson)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Theme.surfaceElevated)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Theme.borderStrong, lineWidth: 1)
+                )
+            } else {
+                HotKeyRecorderControl(
+                    title: "Rec",
+                    shortcut: viewModel.settings.toggleRecordHotKey,
+                    allowClear: true,
+                    compact: true
+                ) { newShortcut in
+                    viewModel.updateToggleRecordHotKey(newShortcut)
+                }
+            }
+
+            Button {
+                Task {
+                    await viewModel.startRecordingNow()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "record.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Start Recording")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+            }
+            .buttonStyle(LibraryCrimsonCTAButtonStyle(compact: true))
+        }
+    }
+
+    @ViewBuilder
+    private func replayStripControls(for state: CaptureState) -> some View {
+        Button {
+            Task {
+                await viewModel.toggleRecordingPause()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: state.isActivelyBuffering ? "pause.fill" : "play.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(captureToggleTitle)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+        }
+        .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+
+        if isStaticPreview {
+            HStack(spacing: 5) {
+                Text("Save")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Theme.textMuted)
+                Text(verbatim: viewModel.settings.saveHotKey.displayString)
+                    .font(Theme.mono(11, weight: .bold))
+                    .foregroundColor(Theme.amber)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Theme.surfaceElevated)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Theme.borderStrong, lineWidth: 1)
+            )
+        } else {
+            HotKeyRecorderControl(
+                title: "Save",
+                shortcut: viewModel.settings.saveHotKey,
+                allowClear: false,
+                compact: true
+            ) { newShortcut in
+                if let newShortcut {
+                    viewModel.updateSaveHotKey(newShortcut)
+                }
+            }
+        }
+
+        Button {
+            Task {
+                await viewModel.saveClipNow()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.and.arrow.down.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("Save Clip")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+        }
+        .buttonStyle(AmberCTAButtonStyle(compact: true))
+        .disabled((!state.isBufferingOrReconnecting && !viewModel.captureCoordinator.hasSavableBuffer) || viewModel.captureCoordinator.isSaving)
     }
 
     @ViewBuilder
@@ -624,18 +832,18 @@ struct LibraryTrimmerWindowView: View {
         )
     }
 
-    private func targetSelectorPill(title: String, systemImage: String) -> some View {
+    private func targetSelectorPill(title: String, systemImage: String, isLocked: Bool = false) -> some View {
         HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Theme.amber)
+                .foregroundColor(isLocked ? Theme.textMuted : (isRecordMode ? Theme.crimson : Theme.amber))
             Text(verbatim: title)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(Theme.textPrimary)
+                .foregroundColor(isLocked ? Theme.textSecondary : Theme.textPrimary)
                 .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
+            Image(systemName: isLocked ? "lock.fill" : "chevron.up.chevron.down")
                 .font(.system(size: 9.5, weight: .semibold))
-                .foregroundColor(Theme.textMuted)
+                .foregroundColor(isLocked ? Theme.amber : Theme.textMuted)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -645,17 +853,18 @@ struct LibraryTrimmerWindowView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Theme.borderStrong, lineWidth: 1)
+                .strokeBorder(isLocked ? Theme.border : Theme.borderStrong, lineWidth: 1)
         )
+        .opacity(isLocked ? 0.78 : 1.0)
     }
 
     private var captureDotColor: Color {
         switch viewModel.effectiveCaptureState {
-        case .buffering, .permissionDenied, .error:
+        case .buffering, .recording, .permissionDenied, .error:
             return Theme.crimson
-        case .reconnecting, .paused, .awaitingAllowedApps:
+        case .reconnecting, .paused, .recordingPaused, .recordingReconnecting, .finalizingRecording, .awaitingAllowedApps:
             return Theme.amber
-        case .idle:
+        case .idle, .recordIdle:
             return Theme.textMuted
         }
     }
@@ -669,6 +878,16 @@ struct LibraryTrimmerWindowView: View {
             return "RECONNECTING (\(attempt)/\(maxAttempts)) · Buffer Held"
         case .paused:
             return "PAUSED · Buffer Held"
+        case .recordIdle:
+            return "Ready to Record"
+        case .recording(let elapsed, let bytes):
+            return "REC \(Self.formatCompactDuration(elapsed)) · \(Theme.formatMB(bytes))"
+        case .recordingPaused(let elapsed, let bytes):
+            return "PAUSED \(Self.formatCompactDuration(elapsed)) · \(Theme.formatMB(bytes))"
+        case .recordingReconnecting(let attempt, let maxAttempts, let elapsed, _):
+            return "RECONNECT (\(attempt)/\(maxAttempts)) · \(Self.formatCompactDuration(elapsed))"
+        case .finalizingRecording:
+            return "SAVING RECORDING..."
         case .permissionDenied:
             return "Screen Recording Permission Needed"
         case .awaitingAllowedApps(let allowedCount):
@@ -679,19 +898,30 @@ struct LibraryTrimmerWindowView: View {
         case .error(let msg):
             return "Capture Error: \(msg)"
         case .idle:
-            return "Idle · Ready to Buffer"
+            return isRecordMode ? "Ready to Record" : "Idle · Ready to Buffer"
         }
     }
 
     private var captureToggleTitle: String {
         switch viewModel.effectiveCaptureState {
-        case .buffering:
+        case .buffering, .recording:
             return "Pause"
-        case .paused:
+        case .paused, .recordingPaused:
             return "Resume"
-        default:
+        case .idle, .reconnecting, .recordIdle, .recordingReconnecting, .finalizingRecording, .awaitingAllowedApps, .permissionDenied, .error:
             return "Start"
         }
+    }
+
+    private static func formatCompactDuration(_ seconds: Double) -> String {
+        let clamped = max(0, Int(seconds.rounded(.down)))
+        let hrs = clamped / 3600
+        let mins = (clamped % 3600) / 60
+        let secs = clamped % 60
+        if hrs > 0 {
+            return String(format: "%d:%02d:%02d", hrs, mins, secs)
+        }
+        return String(format: "%02d:%02d", mins, secs)
     }
 
     // MARK: - Mode 1: 16:9 Clip Hub Grid
@@ -750,6 +980,7 @@ struct LibraryTrimmerWindowView: View {
         let isHovered = hoveredClipID == clip.id
         let isSelected = viewModel.selectedClip?.id == clip.id
         let status = viewModel.effectiveShareStatus(for: clip)
+        let isRecording = clip.kind == .recording
 
         return HStack(spacing: 0) {
             // 16:9 Thumbnail Left Column (240 x 135)
@@ -772,7 +1003,7 @@ struct LibraryTrimmerWindowView: View {
                             fontSize: 9.5
                         )
                         Spacer()
-                        Text(Theme.formatDuration(clip.durationSeconds))
+                        Text(Self.formatCompactDuration(clip.durationSeconds))
                             .font(Theme.mono(10.5, weight: .bold))
                             .foregroundColor(Theme.textPrimary)
                             .padding(.horizontal, 6)
@@ -834,55 +1065,98 @@ struct LibraryTrimmerWindowView: View {
                     .padding(.top, 3)
 
                 HStack(spacing: 6) {
-                    StatusPill(
-                        text: "Master: \(Theme.formatMB(clip.masterBytes))",
-                        icon: "film",
-                        tone: .neutral,
-                        fontSize: 10
-                    )
-                    shareStatusBadge(for: clip, status: status, compact: true)
+                    if isRecording {
+                        StatusPill(
+                            text: "REC",
+                            icon: "record.circle.fill",
+                            tone: .crimson,
+                            fontSize: 10
+                        )
+                        StatusPill(
+                            text: Theme.formatMB(clip.masterBytes),
+                            icon: "film",
+                            tone: .neutral,
+                            fontSize: 10
+                        )
+                    } else {
+                        StatusPill(
+                            text: "Master: \(Theme.formatMB(clip.masterBytes))",
+                            icon: "film",
+                            tone: .neutral,
+                            fontSize: 10
+                        )
+                        shareStatusBadge(for: clip, status: status, compact: true)
+                    }
                 }
                 .padding(.top, 10)
 
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
-                    Button {
-                        Task {
-                            await viewModel.copyShareClip(clip)
+                    if isRecording {
+                        Button {
+                            viewModel.selectClip(clip)
+                            displayMode = .trimmer
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "scissors")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("Open Trimmer")
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "doc.on.clipboard")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(copyButtonTitle(for: status))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(AmberCTAButtonStyle(compact: true))
-                    .disabled(status == .compressing)
+                        .buttonStyle(AmberCTAButtonStyle(compact: true))
 
-                    Button {
-                        viewModel.selectClip(clip)
-                        displayMode = .trimmer
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "scissors")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("Trim")
+                        Button {
+                            viewModel.revealMaster(clip)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text("Reveal")
+                            }
                         }
-                    }
-                    .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+                        .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+                        .help("Reveal recording in Finder")
+                    } else {
+                        Button {
+                            Task {
+                                await viewModel.copyShareClip(clip)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.on.clipboard")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(copyButtonTitle(for: status))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AmberCTAButtonStyle(compact: true))
+                        .disabled(status == .compressing)
 
-                    Button {
-                        viewModel.revealMaster(clip)
-                    } label: {
-                        Image(systemName: "folder")
-                            .font(.system(size: 11, weight: .medium))
+                        Button {
+                            viewModel.selectClip(clip)
+                            displayMode = .trimmer
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "scissors")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("Trim")
+                            }
+                        }
+                        .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+
+                        Button {
+                            viewModel.revealMaster(clip)
+                        } label: {
+                            Image(systemName: "folder")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+                        .help("Reveal original Master in Finder")
                     }
-                    .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
-                    .help("Reveal original Master in Finder")
                 }
             }
             .padding(.horizontal, 13)
@@ -927,10 +1201,18 @@ struct LibraryTrimmerWindowView: View {
         }
     }
 
+    private var leftRailHeading: String {
+        switch viewModel.libraryKindFilter {
+        case .all: return "RECENT LIBRARY"
+        case .clips: return "RECENT CLIPS"
+        case .recordings: return "RECORDINGS"
+        }
+    }
+
     private var leftClipRail: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("RECENT CLIPS")
+                Text(leftRailHeading)
                     .font(Theme.mono(10.5, weight: .semibold))
                     .foregroundColor(Theme.textMuted)
                 Spacer()
@@ -957,6 +1239,7 @@ struct LibraryTrimmerWindowView: View {
             ForEach(viewModel.filteredClips) { clip in
                 let isSelected = clip.id == viewModel.selectedClip?.id
                 let status = viewModel.effectiveShareStatus(for: clip)
+                let isRecording = clip.kind == .recording
 
                 Button {
                     viewModel.selectClip(clip)
@@ -977,19 +1260,32 @@ struct LibraryTrimmerWindowView: View {
                                     .font(.system(size: 12, weight: isSelected ? .bold : .semibold))
                                     .foregroundColor(Theme.textPrimary)
                                     .lineLimit(1)
-                                Text(verbatim: "\(Theme.formatDuration(clip.durationSeconds)) · \(clip.height)p\(Int(clip.fps.rounded()))")
+                                Text(verbatim: "\(Self.formatCompactDuration(clip.durationSeconds)) · \(clip.height)p\(Int(clip.fps.rounded()))")
                                     .font(Theme.mono(10.5, weight: .regular))
                                     .foregroundColor(Theme.textSecondary)
                             }
                         }
 
                         HStack(spacing: 5) {
-                            StatusPill(
-                                text: "M: \(Theme.formatMB(clip.masterBytes))",
-                                tone: .neutral,
-                                fontSize: 9.5
-                            )
-                            shareStatusBadge(for: clip, status: status, compact: true)
+                            if isRecording {
+                                StatusPill(
+                                    text: "REC",
+                                    tone: .crimson,
+                                    fontSize: 9.5
+                                )
+                                StatusPill(
+                                    text: Theme.formatMB(clip.masterBytes),
+                                    tone: .neutral,
+                                    fontSize: 9.5
+                                )
+                            } else {
+                                StatusPill(
+                                    text: "M: \(Theme.formatMB(clip.masterBytes))",
+                                    tone: .neutral,
+                                    fontSize: 9.5
+                                )
+                                shareStatusBadge(for: clip, status: status, compact: true)
+                            }
                         }
                     }
                     .padding(9)
@@ -1029,6 +1325,7 @@ struct LibraryTrimmerWindowView: View {
 
     private func trimmerInspectorContent(_ clip: ClipPairRecord) -> some View {
         let status = viewModel.effectiveShareStatus(for: clip)
+        let isRecording = clip.kind == .recording
         let trimMasterEstMB = viewModel.estimatedTrimMasterMB(for: clip)
         let effectiveShareCapMB = Double((viewModel.settings.shareCap.capBytes ?? 20_000_000)) / 1_000_000.0
         let trimShareEstText: String = {
@@ -1059,13 +1356,28 @@ struct LibraryTrimmerWindowView: View {
                     tone: .neutral,
                     fontSize: 10.5
                 )
-                StatusPill(
-                    text: "Master: \(Theme.formatMB(clip.masterBytes))",
-                    icon: "film",
-                    tone: .neutral,
-                    fontSize: 10.5
-                )
-                shareStatusBadge(for: clip, status: status)
+                if isRecording {
+                    StatusPill(
+                        text: "REC",
+                        icon: "record.circle.fill",
+                        tone: .crimson,
+                        fontSize: 10.5
+                    )
+                    StatusPill(
+                        text: "Recording: \(Theme.formatMB(clip.masterBytes))",
+                        icon: "film",
+                        tone: .neutral,
+                        fontSize: 10.5
+                    )
+                } else {
+                    StatusPill(
+                        text: "Master: \(Theme.formatMB(clip.masterBytes))",
+                        icon: "film",
+                        tone: .neutral,
+                        fontSize: 10.5
+                    )
+                    shareStatusBadge(for: clip, status: status)
+                }
             }
 
             // 16:9 Theatre Video Stage
@@ -1112,11 +1424,19 @@ struct LibraryTrimmerWindowView: View {
 
                             Spacer(minLength: 14)
 
-                            Text(verbatim: String(format: "~%.1f MB · Share %@", trimMasterEstMB, trimShareEstText))
-                                .font(Theme.mono(10, weight: .medium))
-                                .foregroundColor(Theme.textSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+                            if isRecording {
+                                Text(verbatim: String(format: "Trim ~%.1f MB (Lossless)", trimMasterEstMB))
+                                    .font(Theme.mono(10, weight: .medium))
+                                    .foregroundColor(Theme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            } else {
+                                Text(verbatim: String(format: "~%.1f MB · Share %@", trimMasterEstMB, trimShareEstText))
+                                    .font(Theme.mono(10, weight: .medium))
+                                    .foregroundColor(Theme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -1156,44 +1476,72 @@ struct LibraryTrimmerWindowView: View {
 
                 // Action Bar
                 HStack(spacing: 10) {
-                    Button {
-                        Task {
-                            await viewModel.copyShareClip(clip)
+                    if isRecording {
+                        Button {
+                            Task {
+                                await viewModel.saveMasterTrim()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "scissors")
+                                Text("Export Trimmed Recording")
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.on.clipboard.fill")
-                            Text(copyButtonTitle(for: status))
-                        }
-                    }
-                    .buttonStyle(AmberCTAButtonStyle())
-                    .disabled(status == .compressing || viewModel.isExportingTrim)
+                        .buttonStyle(AmberCTAButtonStyle())
+                        .disabled(viewModel.isExportingTrim)
 
-                    Button {
-                        Task {
-                            await viewModel.saveMasterTrim()
+                        Button {
+                            Task {
+                                await viewModel.copyCompressedTrim()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "paperplane.fill")
+                                Text(exportShareCopyTitle)
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "scissors")
-                            Text("Save Trim (Master)")
+                        .buttonStyle(GraphiteSecondaryButtonStyle())
+                        .disabled(viewModel.isExportingTrim)
+                    } else {
+                        Button {
+                            Task {
+                                await viewModel.copyShareClip(clip)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.on.clipboard.fill")
+                                Text(copyButtonTitle(for: status))
+                            }
                         }
-                    }
-                    .buttonStyle(GraphiteSecondaryButtonStyle())
-                    .disabled(viewModel.isExportingTrim)
+                        .buttonStyle(AmberCTAButtonStyle())
+                        .disabled(status == .compressing || viewModel.isExportingTrim)
 
-                    Button {
-                        Task {
-                            await viewModel.copyCompressedTrim()
+                        Button {
+                            Task {
+                                await viewModel.saveMasterTrim()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "scissors")
+                                Text("Save Trim (Master)")
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "paperplane.fill")
-                            Text(copyTrimTitle)
+                        .buttonStyle(GraphiteSecondaryButtonStyle())
+                        .disabled(viewModel.isExportingTrim)
+
+                        Button {
+                            Task {
+                                await viewModel.copyCompressedTrim()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "paperplane.fill")
+                                Text(copyTrimTitle)
+                            }
                         }
+                        .buttonStyle(GraphiteSecondaryButtonStyle())
+                        .disabled(viewModel.isExportingTrim)
                     }
-                    .buttonStyle(GraphiteSecondaryButtonStyle())
-                    .disabled(viewModel.isExportingTrim)
 
                     Spacer()
 
@@ -1202,7 +1550,7 @@ struct LibraryTrimmerWindowView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "folder")
-                            Text("Reveal Master")
+                            Text(isRecording ? "Reveal Recording" : "Reveal Master")
                         }
                     }
                     .buttonStyle(GraphiteSecondaryButtonStyle())
@@ -1215,7 +1563,7 @@ struct LibraryTrimmerWindowView: View {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(GraphiteSecondaryButtonStyle(isDestructive: true))
-                    .help("Delete Master & Shared clip files")
+                    .help(isRecording ? "Delete recording file" : "Delete Master & Shared clip files")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -1284,6 +1632,36 @@ struct LibraryTrimmerWindowView: View {
                 }
                 .buttonStyle(AmberCTAButtonStyle())
                 .padding(.top, 4)
+            } else if !viewModel.clips.isEmpty {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundColor(Theme.textMuted)
+                Text(verbatim: "No Matching \(viewModel.libraryKindFilter.title)")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Theme.textPrimary)
+                Text("Try clearing your search text or switching the library filter back to All.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+                Button("Show All Items") {
+                    viewModel.librarySearchText = ""
+                    viewModel.libraryKindFilter = .all
+                }
+                .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+                .padding(.top, 4)
+            } else if viewModel.libraryKindFilter == .recordings || isRecordMode {
+                Image(systemName: "record.circle")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundColor(Theme.crimson)
+                Text("No Recordings Yet")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Theme.textPrimary)
+                Text(verbatim: "Press Start Recording or hit \(viewModel.settings.toggleRecordHotKey?.displayString ?? "⌥⇧R") in Record mode to stream full sessions directly into Recordings/.")
+                    .font(.system(size: 12.5))
+                    .foregroundColor(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
             } else {
                 Image(systemName: "rectangle.stack")
                     .font(.system(size: 36, weight: .light))
@@ -1391,6 +1769,13 @@ struct LibraryTrimmerWindowView: View {
         return "Copy Trim (20 MB Discord)"
     }
 
+    private var exportShareCopyTitle: String {
+        if let capBytes = viewModel.settings.shareCap.capBytes {
+            return "Export Share Copy (<=\(capBytes / 1_000_000) MB)"
+        }
+        return "Export Share Copy"
+    }
+
     private func toastFooterBar(_ toast: ToastBanner) -> some View {
         let color: Color = {
             switch toast.tone {
@@ -1443,5 +1828,22 @@ private struct AVPlayerStageView: NSViewRepresentable {
         if nsView.player !== player {
             nsView.player = player
         }
+    }
+}
+
+private struct LibraryCrimsonCTAButtonStyle: ButtonStyle {
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
+            .foregroundColor(Color.white)
+            .padding(.horizontal, compact ? 10 : 12)
+            .padding(.vertical, compact ? 6 : 8)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(configuration.isPressed ? Theme.crimson.opacity(0.84) : Theme.crimson)
+            )
+            .opacity(configuration.isPressed ? 0.94 : 1.0)
     }
 }

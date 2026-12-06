@@ -4,6 +4,51 @@ import Foundation
 
 // MARK: - Capture Configuration Enums
 
+public enum CaptureMode: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    case replay
+    case record
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .replay: return "Replay"
+        case .record: return "Record"
+        }
+    }
+}
+
+public enum RecordHotKeyBehavior: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    // STRICTLY FIRST in CaseIterable so UI always renders Strict Mode Separation at the top as default.
+    case strictModeSeparation
+    case autoSwitchToRecord
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .strictModeSeparation:
+            return "Strict Mode Separation"
+        case .autoSwitchToRecord:
+            return "Auto-Switch to Record Mode"
+        }
+    }
+
+    public var detailedDescription: String {
+        switch self {
+        case .strictModeSeparation:
+            return "Only starts or stops recording when Backbuffer is in Record mode. Pressing the Record hotkey in Replay mode leaves your replay buffer untouched and shows a brief reminder so you never accidentally drop a clip mid-game."
+        case .autoSwitchToRecord:
+            return "Pressing the Record hotkey from Replay mode immediately pauses Replay buffering, switches Backbuffer to Record mode, and begins recording to disk in one keypress. Stays in Record mode after you stop."
+        }
+    }
+}
+
+public enum ClipKind: String, CaseIterable, Codable, Hashable, Sendable {
+    case clip
+    case recording
+}
+
 public enum CaptureFPS: Int, CaseIterable, Codable, Hashable, Sendable, Identifiable {
     case fps24 = 24
     case fps30 = 30
@@ -238,6 +283,9 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
     public var allowedAppBundleIDs: Set<String>
     public var blockedAppBundleIDs: Set<String>
     public var rememberedApps: [RememberedAppInfo]
+    public var captureMode: CaptureMode
+    public var toggleRecordHotKey: HotKeyShortcut?
+    public var recordHotKeyBehavior: RecordHotKeyBehavior
 
     public static var defaultOutputRootPath: String {
         FileManager.default.homeDirectoryForCurrentUser
@@ -272,7 +320,10 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         rememberedApps: [RememberedAppInfo] = [],
         saveSoundChoice: SaveSoundChoice = .medalDoubleChime,
         customSaveSoundStoredFilename: String? = nil,
-        customSaveSoundOriginalName: String? = nil
+        customSaveSoundOriginalName: String? = nil,
+        captureMode: CaptureMode = .replay,
+        toggleRecordHotKey: HotKeyShortcut? = .defaultToggleRecord,
+        recordHotKeyBehavior: RecordHotKeyBehavior = .strictModeSeparation
     ) {
         self.fps = fps
         self.resolutionCap = resolutionCap
@@ -296,6 +347,9 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         self.allowedAppBundleIDs = allowedAppBundleIDs
         self.blockedAppBundleIDs = blockedAppBundleIDs
         self.rememberedApps = rememberedApps
+        self.captureMode = captureMode
+        self.toggleRecordHotKey = toggleRecordHotKey
+        self.recordHotKeyBehavior = recordHotKeyBehavior
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -321,6 +375,9 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         case allowedAppBundleIDs
         case blockedAppBundleIDs
         case rememberedApps
+        case captureMode
+        case toggleRecordHotKey
+        case recordHotKeyBehavior
     }
 
     public init(from decoder: Decoder) throws {
@@ -349,6 +406,43 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         self.allowedAppBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .allowedAppBundleIDs) ?? defaults.allowedAppBundleIDs
         self.blockedAppBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .blockedAppBundleIDs) ?? defaults.blockedAppBundleIDs
         self.rememberedApps = try container.decodeIfPresent([RememberedAppInfo].self, forKey: .rememberedApps) ?? defaults.rememberedApps
+        self.captureMode = try container.decodeIfPresent(CaptureMode.self, forKey: .captureMode) ?? defaults.captureMode
+        if container.contains(.toggleRecordHotKey) {
+            self.toggleRecordHotKey = try container.decodeIfPresent(HotKeyShortcut.self, forKey: .toggleRecordHotKey)
+        } else {
+            self.toggleRecordHotKey = defaults.toggleRecordHotKey
+        }
+        self.recordHotKeyBehavior = try container.decodeIfPresent(RecordHotKeyBehavior.self, forKey: .recordHotKeyBehavior) ?? defaults.recordHotKeyBehavior
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(fps, forKey: .fps)
+        try container.encode(resolutionCap, forKey: .resolutionCap)
+        try container.encode(quality, forKey: .quality)
+        try container.encode(codec, forKey: .codec)
+        try container.encode(bufferDuration, forKey: .bufferDuration)
+        try container.encode(shareCap, forKey: .shareCap)
+        try container.encode(outputRootPath, forKey: .outputRootPath)
+        try container.encode(saveHotKey, forKey: .saveHotKey)
+        try container.encodeIfPresent(togglePauseHotKey, forKey: .togglePauseHotKey)
+        try container.encode(playSoundOnSave, forKey: .playSoundOnSave)
+        try container.encode(saveSoundChoice, forKey: .saveSoundChoice)
+        try container.encodeIfPresent(customSaveSoundStoredFilename, forKey: .customSaveSoundStoredFilename)
+        try container.encodeIfPresent(customSaveSoundOriginalName, forKey: .customSaveSoundOriginalName)
+        try container.encode(recordMicrophone, forKey: .recordMicrophone)
+        try container.encodeIfPresent(selectedMicrophoneID, forKey: .selectedMicrophoneID)
+        try container.encode(microphoneGain, forKey: .microphoneGain)
+        try container.encode(isMicrophoneMuted, forKey: .isMicrophoneMuted)
+        try container.encode(separateAudioTracksInMaster, forKey: .separateAudioTracksInMaster)
+        try container.encode(privacyMode, forKey: .privacyMode)
+        try container.encode(allowedAppBundleIDs, forKey: .allowedAppBundleIDs)
+        try container.encode(blockedAppBundleIDs, forKey: .blockedAppBundleIDs)
+        try container.encode(rememberedApps, forKey: .rememberedApps)
+        try container.encode(captureMode, forKey: .captureMode)
+        // Explicitly encode null when cleared so reload distinguishes "explicitly cleared" from missing v1.2.x key.
+        try container.encode(toggleRecordHotKey, forKey: .toggleRecordHotKey)
+        try container.encode(recordHotKeyBehavior, forKey: .recordHotKeyBehavior)
     }
 
     public var activeSaveSoundLabel: String {
@@ -453,6 +547,10 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
 
     public var sharedDirectoryURL: URL {
         outputRootURL.appendingPathComponent("Shared", isDirectory: true)
+    }
+
+    public var recordingsDirectoryURL: URL {
+        outputRootURL.appendingPathComponent("Recordings", isDirectory: true)
     }
 }
 
@@ -569,6 +667,7 @@ public struct ClipPairRecord: Identifiable, Equatable, Hashable, Sendable {
     public let masterBytes: Int64
     public let shareStatus: ShareStatus
     public let displayTitle: String
+    public let kind: ClipKind
 
     public init(
         id: String? = nil,
@@ -582,7 +681,8 @@ public struct ClipPairRecord: Identifiable, Equatable, Hashable, Sendable {
         codecName: String,
         masterBytes: Int64,
         shareStatus: ShareStatus,
-        displayTitle: String? = nil
+        displayTitle: String? = nil,
+        kind: ClipKind = .clip
     ) {
         self.id = id ?? masterURL.path
         self.masterURL = masterURL
@@ -596,6 +696,7 @@ public struct ClipPairRecord: Identifiable, Equatable, Hashable, Sendable {
         self.masterBytes = masterBytes
         self.shareStatus = shareStatus
         self.displayTitle = displayTitle ?? masterURL.deletingPathExtension().lastPathComponent
+        self.kind = kind
     }
 
     public var stem: String {
@@ -675,6 +776,9 @@ public enum BackbufferError: LocalizedError, Equatable, Sendable {
     case noCaptureTargetAvailable
     case captureStartFailed(String)
     case hotKeyRegistrationFailed(Int32)
+    case insufficientDiskSpace(availableBytes: Int64, requiredBytes: Int64)
+    case recordingFailed(String)
+    case recordingAlreadyActive
 
     public var errorDescription: String? {
         switch self {
@@ -710,6 +814,14 @@ public enum BackbufferError: LocalizedError, Equatable, Sendable {
             return "Failed to start screen capture stream: \(detail)"
         case .hotKeyRegistrationFailed(let status):
             return "Could not register global save hotkey (OSStatus \(status))."
+        case .insufficientDiskSpace(let availableBytes, let requiredBytes):
+            let availableMB = max(0, availableBytes) / 1_000_000
+            let requiredMB = max(0, requiredBytes) / 1_000_000
+            return "Not enough free disk space to record (\(availableMB) MB available, at least \(requiredMB) MB required)."
+        case .recordingFailed(let detail):
+            return "Continuous recording failed: \(detail)"
+        case .recordingAlreadyActive:
+            return "A recording session is already in progress."
         }
     }
 }

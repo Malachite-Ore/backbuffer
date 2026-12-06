@@ -4,12 +4,16 @@ import CoreMedia
 import Foundation
 
 public final class ClipLibraryStore: @unchecked Sendable {
+    public static let minimumRecordingFreeSpaceBytes: Int64 = 500_000_000
+
     public let rootDirectory: URL
     public let mastersDirectory: URL
     public let sharedDirectory: URL
+    public let recordingsDirectory: URL
 
     private let lock = NSLock()
     private var reservedMasterFilenames: Set<String> = []
+    private var reservedRecordingFilenames: Set<String> = []
     private var thumbnailCache: [String: CGImage] = [:]
     private var thumbnailCacheOrder: [String] = []
     private let maxCachedThumbnails = 256
@@ -20,6 +24,7 @@ public final class ClipLibraryStore: @unchecked Sendable {
         self.rootDirectory = rootDirectory
         self.mastersDirectory = rootDirectory.appendingPathComponent("Masters", isDirectory: true)
         self.sharedDirectory = rootDirectory.appendingPathComponent("Shared", isDirectory: true)
+        self.recordingsDirectory = rootDirectory.appendingPathComponent("Recordings", isDirectory: true)
         try ensureDirectoriesExist()
     }
 
@@ -32,21 +37,56 @@ public final class ClipLibraryStore: @unchecked Sendable {
         do {
             try fm.createDirectory(at: mastersDirectory, withIntermediateDirectories: true)
             try fm.createDirectory(at: sharedDirectory, withIntermediateDirectories: true)
+            try fm.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true)
         } catch {
-            throw BackbufferError.libraryIOFailed("Failed to create Masters/Shared directories: \(error.localizedDescription)")
+            throw BackbufferError.libraryIOFailed("Failed to create Masters/Shared/Recordings directories: \(error.localizedDescription)")
         }
+    }
+
+    public static func availableDiskSpaceBytes(at url: URL) -> Int64? {
+        let fm = FileManager.default
+        var candidate = url.standardizedFileURL
+        while !fm.fileExists(atPath: candidate.path) {
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == candidate.path {
+                break
+            }
+            candidate = parent
+        }
+
+        if let values = try? candidate.resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey
+        ]) {
+            if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 {
+                return important
+            }
+            if let regular = values.volumeAvailableCapacity {
+                return Int64(regular)
+            }
+        }
+
+        if let attrs = try? fm.attributesOfFileSystem(forPath: candidate.path),
+           let freeSize = (attrs[.systemFreeSize] as? NSNumber)?.int64Value {
+            return freeSize
+        }
+        return nil
     }
 
     // MARK: - Deterministic & Collision-Safe URL Naming
 
     public func nextMasterURL(for date: Date = Date()) -> URL {
         try? ensureDirectoriesExist()
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone.current
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let formatter = Self.makeTimestampFormatter()
         let baseStem = "Backbuffer_\(formatter.string(from: date))"
         return uniqueMasterURL(baseStem: baseStem)
+    }
+
+    public func nextRecordingURL(for date: Date = Date()) -> URL {
+        try? ensureDirectoriesExist()
+        let formatter = Self.makeTimestampFormatter()
+        let baseStem = "Recording_\(formatter.string(from: date))"
+        return uniqueRecordingURL(baseStem: baseStem)
     }
 
     public func nextTrimMasterURL(from masterURL: URL, range: TrimRange) -> URL {
@@ -56,12 +96,32 @@ public final class ClipLibraryStore: @unchecked Sendable {
         return uniqueMasterURL(baseStem: baseStem)
     }
 
+    public func nextTrimURL(for record: ClipPairRecord, range: TrimRange) -> URL {
+        try? ensureDirectoriesExist()
+        let stem = record.masterURL.deletingPathExtension().lastPathComponent
+        let baseStem = "\(stem)_trim_\(range.fileTag)"
+        switch record.kind {
+        case .clip:
+            return uniqueMasterURL(baseStem: baseStem)
+        case .recording:
+            return uniqueRecordingURL(baseStem: baseStem)
+        }
+    }
+
     public func shareURL(for masterURL: URL, trimRange: TrimRange? = nil) -> URL {
         let stem = masterURL.deletingPathExtension().lastPathComponent
         if let trimRange {
             return sharedDirectory.appendingPathComponent("\(stem)_trim_\(trimRange.fileTag)_share.mp4")
         }
         return sharedDirectory.appendingPathComponent("\(stem)_share.mp4")
+    }
+
+    private static func makeTimestampFormatter() -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        return formatter
     }
 
     private func uniqueMasterURL(baseStem: String) -> URL {
@@ -80,15 +140,72 @@ public final class ClipLibraryStore: @unchecked Sendable {
         }
     }
 
-    // MARK: - Library Scanning & Lazy Share Status (Q7 = A)
-
-    public func loadClips(activeCap: ShareCapOption) async throws -> [ClipPairRecord] {
-        try await loadClips(maxCapBytes: activeCap.capBytes)
+    private func uniqueRecordingURL(baseStem: String) -> URL {
+        lock.withLock {
+            let fm = FileManager.default
+            var suffix = 1
+            while true {
+                let filename = suffix == 1 ? "\(baseStem).mp4" : "\(baseStem)-\(suffix).mp4"
+                let candidate = recordingsDirectory.appendingPathComponent(filename)
+                if !reservedRecordingFilenames.contains(filename) && !fm.fileExists(atPath: candidate.path) {
+                    reservedRecordingFilenames.insert(filename)
+                    return candidate
+                }
+                suffix += 1
+            }
+        }
     }
 
-    public func loadClips(maxCapBytes: Int64?) async throws -> [ClipPairRecord] {
+    // MARK: - Library Scanning & Lazy Share Status (Q7 = A)
+
+    public func loadClips(
+        activeCap: ShareCapOption,
+        excludingURLs: Set<URL> = []
+    ) async throws -> [ClipPairRecord] {
+        try await loadClips(maxCapBytes: activeCap.capBytes, excludingURLs: excludingURLs)
+    }
+
+    public func loadClips(
+        maxCapBytes: Int64?,
+        excludingURLs: Set<URL> = []
+    ) async throws -> [ClipPairRecord] {
         try ensureDirectoriesExist()
 
+        let excludedPaths = Set(excludingURLs.flatMap { url -> [String] in
+            [url.standardizedFileURL.path, url.resolvingSymlinksInPath().standardizedFileURL.path]
+        })
+
+        var records: [ClipPairRecord] = []
+        let clipRecords = try await scanDirectory(
+            mastersDirectory,
+            kind: .clip,
+            maxCapBytes: maxCapBytes,
+            excludedPaths: excludedPaths
+        )
+        records.append(contentsOf: clipRecords)
+
+        let recordingRecords = try await scanDirectory(
+            recordingsDirectory,
+            kind: .recording,
+            maxCapBytes: maxCapBytes,
+            excludedPaths: excludedPaths
+        )
+        records.append(contentsOf: recordingRecords)
+
+        return records.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return lhs.stem > rhs.stem
+        }
+    }
+
+    private func scanDirectory(
+        _ directory: URL,
+        kind: ClipKind,
+        maxCapBytes: Int64?,
+        excludedPaths: Set<String>
+    ) async throws -> [ClipPairRecord] {
         let fm = FileManager.default
         let resourceKeys: Set<URLResourceKey> = [
             .isRegularFileKey,
@@ -97,48 +214,73 @@ public final class ClipLibraryStore: @unchecked Sendable {
             .contentModificationDateKey
         ]
 
-        let masterCandidates: [URL]
+        let candidates: [URL]
         do {
-            masterCandidates = try fm.contentsOfDirectory(
-                at: mastersDirectory,
+            candidates = try fm.contentsOfDirectory(
+                at: directory,
                 includingPropertiesForKeys: Array(resourceKeys),
                 options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
             )
         } catch {
-            throw BackbufferError.libraryIOFailed("Failed to scan Masters directory: \(error.localizedDescription)")
+            let label = kind == .clip ? "Masters" : "Recordings"
+            throw BackbufferError.libraryIOFailed("Failed to scan \(label) directory: \(error.localizedDescription)")
         }
 
-        let videoURLs = masterCandidates.filter { url in
-            Self.supportedVideoExtensions.contains(url.pathExtension.lowercased())
+        let videoURLs = candidates.filter { url in
+            guard Self.supportedVideoExtensions.contains(url.pathExtension.lowercased()) else {
+                return false
+            }
+            if !excludedPaths.isEmpty {
+                let stdPath = url.standardizedFileURL.path
+                let resolvedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+                if excludedPaths.contains(stdPath) || excludedPaths.contains(resolvedPath) {
+                    return false
+                }
+            }
+            return true
         }
 
         var records: [ClipPairRecord] = []
         records.reserveCapacity(videoURLs.count)
 
-        for masterURL in videoURLs {
+        for fileURL in videoURLs {
             try Task.checkCancellation()
 
-            let values = try? masterURL.resourceValues(forKeys: resourceKeys)
+            let values = try? fileURL.resourceValues(forKeys: resourceKeys)
             if values?.isRegularFile == false {
                 continue
             }
 
-            let masterBytes = Int64(values?.fileSize ?? Int((try? ClipCompressor.fileSize(of: masterURL)) ?? 0))
+            let fileBytes = Int64(values?.fileSize ?? Int((try? ClipCompressor.fileSize(of: fileURL)) ?? 0))
             let createdAt = values?.creationDate ?? values?.contentModificationDate ?? Date.distantPast
 
-            let companionShareURL = shareURL(for: masterURL)
+            let companionShareURL = shareURL(for: fileURL)
             let shareExists = fm.fileExists(atPath: companionShareURL.path)
             let shareBytes: Int64? = shareExists ? (try? ClipCompressor.fileSize(of: companionShareURL)) : nil
 
-            let shareStatus = Self.evaluateShareStatus(
-                masterBytes: masterBytes,
-                shareBytes: shareBytes,
-                maxCapBytes: maxCapBytes
-            )
+            let shareStatus: ShareStatus
+            switch kind {
+            case .clip:
+                shareStatus = Self.evaluateShareStatus(
+                    masterBytes: fileBytes,
+                    shareBytes: shareBytes,
+                    maxCapBytes: maxCapBytes
+                )
+            case .recording:
+                if let shareBytes {
+                    if let cap = maxCapBytes, cap > 0 {
+                        shareStatus = shareBytes <= cap ? .compressed(bytes: shareBytes) : .overNewCap(bytes: shareBytes)
+                    } else {
+                        shareStatus = .compressed(bytes: shareBytes)
+                    }
+                } else {
+                    shareStatus = .disabled
+                }
+            }
 
-            let metadata = await Self.inspectMediaMetadata(for: masterURL)
+            let metadata = await Self.inspectMediaMetadata(for: fileURL)
             let record = ClipPairRecord(
-                masterURL: masterURL,
+                masterURL: fileURL,
                 shareURL: shareExists ? companionShareURL : nil,
                 createdAt: createdAt,
                 durationSeconds: metadata.durationSeconds,
@@ -146,18 +288,14 @@ public final class ClipLibraryStore: @unchecked Sendable {
                 height: metadata.height,
                 fps: metadata.fps,
                 codecName: metadata.codecName,
-                masterBytes: masterBytes,
-                shareStatus: shareStatus
+                masterBytes: fileBytes,
+                shareStatus: shareStatus,
+                kind: kind
             )
             records.append(record)
         }
 
-        return records.sorted { lhs, rhs in
-            if lhs.createdAt != rhs.createdAt {
-                return lhs.createdAt > rhs.createdAt
-            }
-            return lhs.stem > rhs.stem
-        }
+        return records
     }
 
     public static func evaluateShareStatus(
@@ -261,6 +399,7 @@ public final class ClipLibraryStore: @unchecked Sendable {
 
                 lock.withLock {
                     _ = reservedMasterFilenames.remove(record.masterURL.lastPathComponent)
+                    _ = reservedRecordingFilenames.remove(record.masterURL.lastPathComponent)
                 }
             }
         } catch {

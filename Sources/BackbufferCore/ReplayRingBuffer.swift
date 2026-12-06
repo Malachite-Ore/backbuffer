@@ -44,7 +44,7 @@ public struct ReplayBufferSnapshot: @unchecked Sendable {
 
 /// Thread-safe, lock-guarded circular packet buffer keeping compressed video GOPs and LPCM audio chunks in RAM.
 /// All video eviction aligns strictly to IDR keyframe boundaries so snapshots never contain orphaned trailing P/B frames.
-public final class ReplayRingBuffer: @unchecked Sendable {
+public final class ReplayRingBuffer: CaptureSink, @unchecked Sendable {
     private let lock = NSLock()
     private var maxBufferSeconds: Double
     private let headroomSeconds: Double
@@ -107,6 +107,10 @@ public final class ReplayRingBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         appendAudioLocked(chunk, into: &audioChunks, totalBytes: &totalAudioBytes)
+    }
+
+    public func appendSystemAudio(_ chunk: BufferedAudioChunk) {
+        appendAudio(chunk)
     }
 
     public func appendMicAudio(_ chunk: BufferedAudioChunk) {

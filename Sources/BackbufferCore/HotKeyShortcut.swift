@@ -17,6 +17,11 @@ public struct HotKeyShortcut: Codable, Equatable, Hashable, Sendable {
         carbonModifiers: carbonControlKey | carbonShiftKey,
         displayString: "⌃⇧S"
     )
+    public static let defaultToggleRecord = HotKeyShortcut(
+        keyCode: 15, // kVK_ANSI_R
+        carbonModifiers: carbonOptionKey | carbonShiftKey,
+        displayString: "⌥⇧R"
+    )
     public static let f8Preset = HotKeyShortcut(
         keyCode: 100, // kVK_F8
         carbonModifiers: 0,
@@ -26,6 +31,11 @@ public struct HotKeyShortcut: Codable, Equatable, Hashable, Sendable {
         keyCode: 101, // kVK_F9
         carbonModifiers: 0,
         displayString: "F9"
+    )
+    public static let f10Preset = HotKeyShortcut(
+        keyCode: 109, // kVK_F10
+        carbonModifiers: 0,
+        displayString: "F10"
     )
 
     private static let standaloneAllowedKeyCodes: Set<UInt32> = [

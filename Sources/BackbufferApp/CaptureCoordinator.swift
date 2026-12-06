@@ -84,6 +84,11 @@ enum CaptureState: Equatable, Sendable {
     case buffering(secondsBuffered: Double, estimatedRAMBytes: Int64)
     case reconnecting(attempt: Int, maxAttempts: Int)
     case paused
+    case recordIdle
+    case recording(elapsedSeconds: Double, fileBytes: Int64)
+    case recordingPaused(elapsedSeconds: Double, fileBytes: Int64)
+    case recordingReconnecting(attempt: Int, maxAttempts: Int, elapsedSeconds: Double, fileBytes: Int64)
+    case finalizingRecording
     case awaitingAllowedApps(allowedCount: Int)
     case permissionDenied
     case error(String)
@@ -101,12 +106,90 @@ enum CaptureState: Equatable, Sendable {
             return false
         }
     }
+
+    var isRecordingSessionActive: Bool {
+        switch self {
+        case .recording, .recordingPaused, .recordingReconnecting, .finalizingRecording:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isActivelyRecording: Bool {
+        if case .recording = self { return true }
+        return false
+    }
+
+    var isRecordingPaused: Bool {
+        if case .recordingPaused = self { return true }
+        return false
+    }
+
+    var activeRecordingElapsedSeconds: Double? {
+        switch self {
+        case .recording(let elapsed, _),
+             .recordingPaused(let elapsed, _),
+             .recordingReconnecting(_, _, let elapsed, _):
+            return elapsed
+        default:
+            return nil
+        }
+    }
+
+    var activeRecordingFileBytes: Int64? {
+        switch self {
+        case .recording(_, let bytes),
+             .recordingPaused(_, let bytes),
+             .recordingReconnecting(_, _, _, let bytes):
+            return bytes
+        default:
+            return nil
+        }
+    }
+}
+
+enum RecordingStopReason: Equatable, Sendable {
+    case userRequested
+    case modeSwitch
+    case appQuit
+    case lowDiskSpace
+    case privacyLockClosed
+    case streamInterrupted(String)
+    case fatalWriteError(String)
+}
+
+private final class LiveMicControlBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var gain: Double = 1.0
+    private var isMuted: Bool = false
+
+    func update(gain: Double, isMuted: Bool) {
+        lock.lock()
+        self.gain = gain
+        self.isMuted = isMuted
+        lock.unlock()
+    }
+
+    func currentGain() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return gain
+    }
+
+    func currentMuted() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isMuted
+    }
 }
 
 // MARK: - Non-Isolated Stream Callback Relay
 
 private final class StreamPipelineRelay: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let ringBuffer: ReplayRingBuffer
+    let sink: any CaptureSink
+    let replayRingBuffer: ReplayRingBuffer?
+    let recordingWriter: StreamingRecordingWriter?
     let encoder: VideoEncoder
 
     private let pauseLock = NSLock()
@@ -115,11 +198,15 @@ private final class StreamPipelineRelay: NSObject, SCStreamOutput, SCStreamDeleg
     private let onStreamStopped: @Sendable (SCStream, Error?) -> Void
 
     init(
-        ringBuffer: ReplayRingBuffer,
+        sink: any CaptureSink,
+        replayRingBuffer: ReplayRingBuffer? = nil,
+        recordingWriter: StreamingRecordingWriter? = nil,
         encoder: VideoEncoder,
         onStreamStopped: @escaping @Sendable (SCStream, Error?) -> Void
     ) {
-        self.ringBuffer = ringBuffer
+        self.sink = sink
+        self.replayRingBuffer = replayRingBuffer
+        self.recordingWriter = recordingWriter
         self.encoder = encoder
         self.onStreamStopped = onStreamStopped
         super.init()
@@ -188,7 +275,7 @@ private final class StreamPipelineRelay: NSObject, SCStreamOutput, SCStreamDeleg
         guard let extracted = AudioSampleExtractor.extractStereoInt16(from: sampleBuffer) else {
             return
         }
-        ringBuffer.appendAudio(extracted.chunk)
+        sink.appendSystemAudio(extracted.chunk)
     }
 }
 
@@ -236,20 +323,26 @@ final class CaptureCoordinator: ObservableObject {
     @Published private(set) var isPaused: Bool = false
     @Published private(set) var isSaving: Bool = false
     @Published private(set) var lastSavedURL: URL?
+    @Published private(set) var activeRecordingURL: URL?
+    @Published private(set) var availableDiskBytes: Int64?
     @Published private(set) var activeCaptureSummary: String = ""
     @Published private(set) var installLocationIssue: AppInstallLocationIssue = .none
     @Published private(set) var bundleReplacedOnDisk: Bool = false
     @Published private(set) var didPerformStaleTCCAutoReset: Bool = false
 
+    var onRecordingAutoFinalized: ((URL?, String) -> Void)?
+
     var hasSavableBuffer: Bool {
-        relay != nil
+        relay?.replayRingBuffer != nil
     }
 
     private static let audioLogger = Logger(subsystem: "io.malachiteore.backbuffer", category: "AudioCapture")
+    private static let diskSpacePollIntervalSeconds: TimeInterval = 2.0
 
     let microphoneEngine = MicrophoneCaptureEngine()
     let permissionManager = ScreenCapturePermissionManager()
     private let audioRouteMonitor = SystemAudioRouteMonitor()
+    private let liveMicControlBox = LiveMicControlBox()
 
     private let videoQueue = DispatchQueue(label: "io.malachiteore.backbuffer.capture.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "io.malachiteore.backbuffer.capture.audio", qos: .userInteractive)
@@ -262,6 +355,9 @@ final class CaptureCoordinator: ObservableObject {
     private var isMicPreviewMonitoringActive: Bool = false
     private var isRefreshingAudioRoute: Bool = false
     private var pendingAudioRouteRefresh: OutputAudioRouteSnapshot?
+    private var lastDiskCheckUptime: TimeInterval = 0
+    private var activeFinalizationTask: Task<URL?, Error>?
+    private var wasUserPausedBeforeReconnect: Bool = false
 
     private enum PrivacyFilterResolution {
         case ready(filter: SCContentFilter, summary: String)
@@ -345,7 +441,7 @@ final class CaptureCoordinator: ObservableObject {
             availableDisplays = content.displays
             availableWindows = filteredWindows
             if state == .permissionDenied {
-                state = .idle
+                state = (currentSettings?.captureMode == .record) ? .recordIdle : .idle
             }
             didPerformStaleTCCAutoReset = false
             return (content.displays, filteredWindows)
@@ -365,6 +461,10 @@ final class CaptureCoordinator: ObservableObject {
 
         lastRequestedTarget = target
         currentSettings = settings
+        liveMicControlBox.update(
+            gain: settings.clampedMicrophoneGain(),
+            isMuted: settings.isMicrophoneMuted
+        )
 
         let shareable: SCShareableContent
         do {
@@ -443,7 +543,9 @@ final class CaptureCoordinator: ObservableObject {
         )
 
         let newRelay = StreamPipelineRelay(
-            ringBuffer: ringBuffer,
+            sink: ringBuffer,
+            replayRingBuffer: ringBuffer,
+            recordingWriter: nil,
             encoder: encoder,
             onStreamStopped: { [weak self] stoppedStream, error in
                 Task { @MainActor [weak self] in
@@ -481,6 +583,7 @@ final class CaptureCoordinator: ObservableObject {
         self.activePixelDimensions = dims
         self.currentSettings = settings
         self.isPaused = false
+        self.activeRecordingURL = nil
         self.didPerformStaleTCCAutoReset = false
         self.activeCaptureSummary = summary
         self.state = .buffering(secondsBuffered: 0, estimatedRAMBytes: 0)
@@ -494,12 +597,347 @@ final class CaptureCoordinator: ObservableObject {
         await applyMicrophoneSettings(settings)
     }
 
+    func enterRecordIdleMode(settings: CaptureSettings? = nil) async {
+        if let settings {
+            currentSettings = settings
+            liveMicControlBox.update(
+                gain: settings.clampedMicrophoneGain(),
+                isMuted: settings.isMicrophoneMuted
+            )
+        }
+
+        if state.isRecordingSessionActive {
+            return
+        }
+
+        await tearDownActivePipeline(
+            clearLastTarget: false,
+            preserveAwaitingState: false,
+            targetIdleState: .recordIdle
+        )
+        if state != .permissionDenied {
+            state = .recordIdle
+        }
+        activeCaptureSummary = "Ready to record"
+        refreshAvailableDiskSpace(for: settings ?? currentSettings)
+    }
+
+    func startRecording(
+        target: CaptureTarget,
+        settings: CaptureSettings,
+        libraryStore: ClipLibraryStore,
+        audioBitrateBps: Int = 160_000
+    ) async throws {
+        if state.isRecordingSessionActive || relay?.recordingWriter != nil || activeFinalizationTask != nil {
+            throw BackbufferError.recordingAlreadyActive
+        }
+
+        refreshBundleDiagnostics()
+        ensureWorkspaceObserversInstalled()
+        try libraryStore.ensureDirectoriesExist()
+
+        let freeBytes = ClipLibraryStore.availableDiskSpaceBytes(at: settings.recordingsDirectoryURL)
+        availableDiskBytes = freeBytes
+        if let freeBytes, freeBytes < ClipLibraryStore.minimumRecordingFreeSpaceBytes {
+            throw BackbufferError.insufficientDiskSpace(
+                availableBytes: freeBytes,
+                requiredBytes: ClipLibraryStore.minimumRecordingFreeSpaceBytes
+            )
+        }
+
+        await tearDownActivePipeline(
+            clearLastTarget: false,
+            preserveAwaitingState: false,
+            targetIdleState: .recordIdle
+        )
+
+        lastRequestedTarget = target
+        currentSettings = settings
+        liveMicControlBox.update(
+            gain: settings.clampedMicrophoneGain(),
+            isMuted: settings.isMicrophoneMuted
+        )
+
+        let shareable: SCShareableContent
+        do {
+            shareable = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: false
+            )
+            availableDisplays = shareable.displays
+        } catch {
+            if Self.isPermissionError(error) {
+                state = .permissionDenied
+                activeCaptureSummary = ""
+                throw BackbufferError.screenRecordingPermissionDenied
+            }
+            state = .recordIdle
+            activeCaptureSummary = ""
+            throw BackbufferError.captureStartFailed(error.localizedDescription)
+        }
+
+        // Privacy Lock Option 1: Explicit Start only — stay in .recordIdle and NEVER auto-arm.
+        let filter: SCContentFilter
+        let summary: String
+        switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
+        case .ready(let resolvedFilter, let resolvedSummary):
+            filter = resolvedFilter
+            summary = resolvedSummary
+        case .awaiting(_, let awaitingSummary):
+            activeTarget = target
+            activePixelDimensions = nil
+            isPaused = false
+            activeCaptureSummary = awaitingSummary
+            state = .recordIdle
+            syncMicrophonePreviewStateWhenInactive()
+            throw BackbufferError.noAllowedAppsSelected
+        }
+
+        let scale = resolvePointPixelScale(for: target, filter: filter)
+        let logical = target.logicalSize
+        let dims = CaptureDimensionCalculator.computeTargetDimensions(
+            logicalWidth: logical.width,
+            logicalHeight: logical.height,
+            pointPixelScale: scale,
+            cap: settings.resolutionCap
+        )
+
+        let pixelSize = CGSize(width: CGFloat(dims.width), height: CGFloat(dims.height))
+        let bitrates = SettingsStore.bitratePair(
+            for: settings.quality,
+            resolutionCap: settings.resolutionCap,
+            fps: settings.fps,
+            targetPixelSize: pixelSize
+        )
+
+        let outputURL = libraryStore.nextRecordingURL(for: Date())
+        let micControl = liveMicControlBox
+        let includeSeparateStems = settings.recordMicrophone && settings.separateAudioTracksInMaster
+        let writer = StreamingRecordingWriter(
+            outputURL: outputURL,
+            audioBitrateBps: audioBitrateBps,
+            recordMicrophone: settings.recordMicrophone,
+            includeSeparateStems: includeSeparateStems,
+            micGainProvider: { micControl.currentGain() },
+            micMutedProvider: { micControl.currentMuted() },
+            onFatalWriteError: { [weak self] writeError in
+                Task { @MainActor [weak self] in
+                    await self?.handleFatalRecordingWriteError(writeError)
+                }
+            }
+        )
+
+        let encoder: VideoEncoder
+        do {
+            encoder = try VideoEncoder(
+                width: dims.width,
+                height: dims.height,
+                codec: settings.codec,
+                bitrateBps: bitrates.videoBps,
+                fps: settings.fps.rawValue,
+                maxKeyframeIntervalSeconds: 1.0,
+                enableCFRKeepalive: true,
+                onPacket: { packet in
+                    writer.appendVideo(packet)
+                },
+                onError: { [weak self] encoderError in
+                    Task { @MainActor [weak self] in
+                        await self?.handleFatalRecordingWriteError(encoderError)
+                    }
+                }
+            )
+        } catch {
+            writer.cancel()
+            state = .recordIdle
+            throw error
+        }
+
+        let newRelay = StreamPipelineRelay(
+            sink: writer,
+            replayRingBuffer: nil,
+            recordingWriter: writer,
+            encoder: encoder,
+            onStreamStopped: { [weak self] stoppedStream, error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.handleUnexpectedStreamStop(stream: stoppedStream, error: error)
+                }
+            }
+        )
+
+        let config = Self.makeStreamConfiguration(dimensions: dims, fps: settings.fps)
+        let newStream = SCStream(filter: filter, configuration: config, delegate: newRelay)
+        newRelay.setActiveStream(newStream)
+
+        do {
+            try newStream.addStreamOutput(newRelay, type: .screen, sampleHandlerQueue: videoQueue)
+            try newStream.addStreamOutput(newRelay, type: .audio, sampleHandlerQueue: audioQueue)
+            try await newStream.startCapture()
+        } catch {
+            newRelay.setActiveStream(nil)
+            encoder.invalidate()
+            writer.cancel()
+            activeRecordingURL = nil
+            if Self.isPermissionError(error) {
+                state = .permissionDenied
+                activeCaptureSummary = ""
+                throw BackbufferError.screenRecordingPermissionDenied
+            }
+            state = .recordIdle
+            activeCaptureSummary = ""
+            throw BackbufferError.captureStartFailed(error.localizedDescription)
+        }
+
+        self.stream = newStream
+        self.relay = newRelay
+        self.activeTarget = target
+        self.activePixelDimensions = dims
+        self.currentSettings = settings
+        self.isPaused = false
+        self.wasUserPausedBeforeReconnect = false
+        self.activeRecordingURL = outputURL
+        self.didPerformStaleTCCAutoReset = false
+        self.activeCaptureSummary = summary
+        self.lastDiskCheckUptime = ProcessInfo.processInfo.systemUptime
+        self.state = .recording(elapsedSeconds: 0, fileBytes: 0)
+
+        startStatsPolling()
+        audioRouteMonitor.start { [weak self] route in
+            Task { @MainActor [weak self] in
+                await self?.refreshStreamForAudioRouteChange(route)
+            }
+        }
+        await applyMicrophoneSettings(settings)
+    }
+
+    func pauseRecording() {
+        guard let relay, let writer = relay.recordingWriter, !isPaused else { return }
+        guard case .recording = state else { return }
+        let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
+        isPaused = true
+        relay.setPaused(true)
+        writer.pause(at: nowHost)
+        let stats = writer.currentStats(at: nowHost)
+        state = .recordingPaused(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+        syncMicrophonePreviewStateWhenInactive()
+    }
+
+    func resumeRecording() {
+        guard let relay, let writer = relay.recordingWriter, isPaused else { return }
+        guard case .recordingPaused = state else { return }
+        let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
+        writer.resume(at: nowHost)
+        relay.encoder.requestImmediateKeyframe()
+        isPaused = false
+        relay.setPaused(false)
+        let stats = writer.currentStats(at: nowHost)
+        state = .recording(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+        if let settings = currentSettings {
+            Task { @MainActor [weak self] in
+                await self?.applyMicrophoneSettings(settings)
+            }
+        }
+    }
+
+    @discardableResult
+    func stopRecording(reason: RecordingStopReason = .userRequested) async throws -> URL? {
+        if let existingTask = activeFinalizationTask {
+            return try await existingTask.value
+        }
+
+        guard let existingRelay = relay, let writer = existingRelay.recordingWriter else {
+            return nil
+        }
+
+        let task = Task<URL?, Error> { @MainActor [self] in
+            self.audioRouteMonitor.stop()
+            self.pendingAudioRouteRefresh = nil
+            self.taskBag.recoveryTask?.cancel()
+            self.taskBag.recoveryTask = nil
+            self.taskBag.statsTask?.cancel()
+            self.taskBag.statsTask = nil
+            self.taskBag.privacyRefreshTask?.cancel()
+            self.taskBag.privacyRefreshTask = nil
+
+            let oldStream = self.stream
+            self.stream = nil
+            self.relay = nil
+            self.activePixelDimensions = nil
+            self.isPaused = false
+            self.wasUserPausedBeforeReconnect = false
+            existingRelay.setActiveStream(nil)
+            existingRelay.setPaused(true)
+            self.state = .finalizingRecording
+
+            self.syncMicrophonePreviewStateWhenInactive()
+
+            if let oldStream {
+                try? await oldStream.stopCapture()
+            }
+
+            try? existingRelay.encoder.flush()
+            existingRelay.encoder.invalidate()
+
+            do {
+                let result = try await writer.finish()
+                self.activeRecordingURL = nil
+                if self.state != .permissionDenied {
+                    self.state = (self.currentSettings?.captureMode == .record) ? .recordIdle : .idle
+                }
+                self.activeCaptureSummary = (self.currentSettings?.captureMode == .record) ? "Ready to record" : ""
+                self.refreshAvailableDiskSpace(for: self.currentSettings)
+
+                let savedURL: URL?
+                switch result {
+                case .saved(let url, _, _):
+                    self.lastSavedURL = url
+                    savedURL = url
+                case .cancelledEmpty:
+                    savedURL = nil
+                }
+
+                if let autoMessage = Self.autoFinalizedMessage(for: reason, savedURL: savedURL, finishError: nil) {
+                    self.onRecordingAutoFinalized?(savedURL, autoMessage)
+                }
+                return savedURL
+            } catch {
+                self.activeRecordingURL = nil
+                if self.state != .permissionDenied {
+                    self.state = (self.currentSettings?.captureMode == .record) ? .recordIdle : .idle
+                }
+                self.activeCaptureSummary = (self.currentSettings?.captureMode == .record) ? "Ready to record" : ""
+                self.refreshAvailableDiskSpace(for: self.currentSettings)
+
+                if let autoMessage = Self.autoFinalizedMessage(for: reason, savedURL: nil, finishError: error) {
+                    self.onRecordingAutoFinalized?(nil, autoMessage)
+                }
+                throw error
+            }
+        }
+
+        activeFinalizationTask = task
+        defer { activeFinalizationTask = nil }
+        return try await task.value
+    }
+
+    func refreshAvailableDiskSpace(for settings: CaptureSettings? = nil) {
+        let resolvedSettings = settings ?? currentSettings ?? .default
+        availableDiskBytes = ClipLibraryStore.availableDiskSpaceBytes(at: resolvedSettings.recordingsDirectoryURL)
+    }
+
     func stopCapture() async {
+        if relay?.recordingWriter != nil {
+            _ = try? await stopRecording(reason: .userRequested)
+            activeTarget = nil
+            lastRequestedTarget = nil
+            activeCaptureSummary = ""
+            return
+        }
         await tearDownActivePipeline(clearLastTarget: true, preserveAwaitingState: false)
     }
 
     func pauseBuffering() {
-        guard let relay, !isPaused else { return }
+        guard let relay, relay.replayRingBuffer != nil, !isPaused else { return }
         isPaused = true
         relay.setPaused(true)
         state = .paused
@@ -507,10 +945,10 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func resumeBuffering() {
-        guard let relay, isPaused else { return }
+        guard let relay, let ringBuffer = relay.replayRingBuffer, isPaused else { return }
         isPaused = false
         relay.setPaused(false)
-        let stats = relay.ringBuffer.currentStats()
+        let stats = ringBuffer.currentStats()
         state = .buffering(
             secondsBuffered: stats.bufferedSeconds,
             estimatedRAMBytes: Int64(stats.estimatedBytes)
@@ -523,7 +961,7 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func updateBufferDurationIfActive(_ duration: BufferDurationOption) {
-        relay?.ringBuffer.updateMaxBufferSeconds(duration.seconds)
+        relay?.replayRingBuffer?.updateMaxBufferSeconds(duration.seconds)
         currentSettings?.bufferDuration = duration
     }
 
@@ -540,20 +978,24 @@ final class CaptureCoordinator: ObservableObject {
 
     func applyMicrophoneSettings(_ settings: CaptureSettings) async {
         currentSettings = settings
+        liveMicControlBox.update(
+            gain: settings.clampedMicrophoneGain(),
+            isMuted: settings.isMicrophoneMuted
+        )
 
         guard settings.recordMicrophone else {
             microphoneEngine.stop()
             return
         }
 
-        let hasActiveBuffer = (!isPaused && relay != nil)
-        guard hasActiveBuffer || isMicPreviewMonitoringActive else {
+        let hasActiveSink = (!isPaused && relay != nil)
+        guard hasActiveSink || isMicPreviewMonitoringActive else {
             microphoneEngine.stop()
             return
         }
 
-        let wantPreviewOnly = !hasActiveBuffer
-        let targetRingBuffer: ReplayRingBuffer? = hasActiveBuffer ? relay?.ringBuffer : nil
+        let wantPreviewOnly = !hasActiveSink
+        let targetSink: (any CaptureSink)? = hasActiveSink ? relay?.sink : nil
 
         let normalizedDeviceID: String? = (
             settings.selectedMicrophoneID == nil
@@ -564,7 +1006,7 @@ final class CaptureCoordinator: ObservableObject {
         if microphoneEngine.isRunning,
            microphoneEngine.activeDeviceID == normalizedDeviceID {
             microphoneEngine.updateOutputTarget(
-                ringBuffer: targetRingBuffer,
+                audioSink: targetSink,
                 enablePreviewMeterOnly: wantPreviewOnly,
                 isMuted: settings.isMicrophoneMuted
             )
@@ -575,7 +1017,7 @@ final class CaptureCoordinator: ObservableObject {
             try await microphoneEngine.start(
                 deviceID: normalizedDeviceID,
                 isMuted: settings.isMicrophoneMuted,
-                ringBuffer: targetRingBuffer,
+                audioSink: targetSink,
                 enablePreviewMeterOnly: wantPreviewOnly
             )
         } catch {
@@ -589,14 +1031,14 @@ final class CaptureCoordinator: ObservableObject {
         audioBitrateBps: Int = 160_000
     ) async throws -> URL {
         _ = activeCap
-        guard let relay else {
+        guard let relay, let ringBuffer = relay.replayRingBuffer else {
             throw BackbufferError.emptyBuffer
         }
 
         isSaving = true
         defer { isSaving = false }
 
-        let snapshot = relay.ringBuffer.snapshotWithMic(includeOverlappingAudio: true)
+        let snapshot = ringBuffer.snapshotWithMic(includeOverlappingAudio: true)
         let sortedVideo = snapshot.video
             .filter { $0.pts.isNumeric }
             .sorted { CMTimeCompare($0.pts, $1.pts) < 0 }
@@ -640,7 +1082,11 @@ final class CaptureCoordinator: ObservableObject {
 
     // MARK: - Helpers
 
-    private func tearDownActivePipeline(clearLastTarget: Bool, preserveAwaitingState: Bool) async {
+    private func tearDownActivePipeline(
+        clearLastTarget: Bool,
+        preserveAwaitingState: Bool,
+        targetIdleState: CaptureState = .idle
+    ) async {
         audioRouteMonitor.stop()
         pendingAudioRouteRefresh = nil
         taskBag.recoveryTask?.cancel()
@@ -660,6 +1106,8 @@ final class CaptureCoordinator: ObservableObject {
         oldRelay?.setActiveStream(nil)
         activePixelDimensions = nil
         isPaused = false
+        wasUserPausedBeforeReconnect = false
+        activeRecordingURL = nil
 
         syncMicrophonePreviewStateWhenInactive()
 
@@ -667,7 +1115,8 @@ final class CaptureCoordinator: ObservableObject {
             try? await oldStream.stopCapture()
         }
         oldRelay?.encoder.invalidate()
-        oldRelay?.ringBuffer.clear()
+        oldRelay?.replayRingBuffer?.clear()
+        oldRelay?.recordingWriter?.cancel()
 
         if clearLastTarget {
             activeTarget = nil
@@ -675,7 +1124,7 @@ final class CaptureCoordinator: ObservableObject {
         }
 
         if !preserveAwaitingState && state != .permissionDenied {
-            state = .idle
+            state = targetIdleState
         }
     }
 
@@ -735,8 +1184,10 @@ final class CaptureCoordinator: ObservableObject {
         }
         switch state {
         case .error:
-            try? await startCapture(target: target, settings: settings)
-        case .reconnecting:
+            if settings.captureMode == .replay {
+                try? await startCapture(target: target, settings: settings)
+            }
+        case .reconnecting, .recordingReconnecting:
             if let existingRelay = relay, taskBag.recoveryTask == nil {
                 beginAutoReconnect(using: existingRelay, reason: "Display configuration changed")
             }
@@ -746,8 +1197,13 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private func schedulePrivacyRefresh(followUpRetry: Bool) {
-        guard currentSettings != nil else { return }
-        guard stream != nil || isAwaitingAllowedApps else { return }
+        guard let settings = currentSettings else { return }
+        if settings.captureMode == .record {
+            // Record mode never auto-starts on app launch; only monitor active recordings for privacy filter updates or app close.
+            guard stream != nil, relay?.recordingWriter != nil else { return }
+        } else {
+            guard stream != nil || isAwaitingAllowedApps else { return }
+        }
 
         taskBag.privacyRefreshTask?.cancel()
         taskBag.privacyRefreshTask = Task { [weak self] in
@@ -756,7 +1212,7 @@ final class CaptureCoordinator: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             await self.refreshActivePrivacyFilter()
 
-            if followUpRetry, !Task.isCancelled, self.isAwaitingAllowedApps {
+            if followUpRetry, !Task.isCancelled, self.currentSettings?.captureMode == .replay, self.isAwaitingAllowedApps {
                 try? await Task.sleep(nanoseconds: 650_000_000)
                 guard !Task.isCancelled else { return }
                 await self.refreshActivePrivacyFilter()
@@ -772,6 +1228,45 @@ final class CaptureCoordinator: ObservableObject {
     private func refreshActivePrivacyFilter() async {
         guard let settings = currentSettings else { return }
         guard let target = activeTarget ?? lastRequestedTarget else { return }
+
+        let isRecordingMode = (settings.captureMode == .record || relay?.recordingWriter != nil)
+        if isRecordingMode {
+            // Privacy Lock Option 1: NEVER auto-start recording when an allowed app launches while idle.
+            guard let activeStream = stream, relay?.recordingWriter != nil else { return }
+
+            let shareable: SCShareableContent
+            do {
+                shareable = try await SCShareableContent.excludingDesktopWindows(
+                    false,
+                    onScreenWindowsOnly: false
+                )
+                availableDisplays = shareable.displays
+            } catch {
+                if Self.isPermissionError(error) {
+                    _ = try? await stopRecording(reason: .streamInterrupted("Screen Recording permission revoked"))
+                    state = .permissionDenied
+                    activeCaptureSummary = ""
+                }
+                return
+            }
+
+            switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
+            case .ready(let filter, let summary):
+                activeCaptureSummary = summary
+                do {
+                    try await activeStream.updateContentFilter(filter)
+                } catch {
+                    // Never fall back to Replay startCapture while recording.
+                    Self.audioLogger.warning("Failed to update active recording privacy filter: \(error.localizedDescription, privacy: .public)")
+                }
+
+            case .awaiting(_, let summary):
+                activeCaptureSummary = summary
+                _ = try? await stopRecording(reason: .privacyLockClosed)
+            }
+            return
+        }
+
         guard stream != nil || isAwaitingAllowedApps else { return }
 
         let shareable: SCShareableContent
@@ -939,15 +1434,56 @@ final class CaptureCoordinator: ObservableObject {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled, let self else { break }
                 guard let relay = self.relay else { continue }
-                if !self.isPaused {
-                    let stats = relay.ringBuffer.currentStats()
-                    self.state = .buffering(
-                        secondsBuffered: stats.bufferedSeconds,
-                        estimatedRAMBytes: Int64(stats.estimatedBytes)
-                    )
+
+                if let writer = relay.recordingWriter {
+                    let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
+                    let stats = writer.currentStats(at: nowHost)
+                    switch self.state {
+                    case .recording:
+                        self.state = .recording(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+                    case .recordingPaused:
+                        self.state = .recordingPaused(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+                    case .recordingReconnecting(let attempt, let maxAttempts, _, _):
+                        self.state = .recordingReconnecting(
+                            attempt: attempt,
+                            maxAttempts: maxAttempts,
+                            elapsedSeconds: stats.elapsedSeconds,
+                            fileBytes: stats.fileBytes
+                        )
+                    default:
+                        break
+                    }
+
+                    let uptime = ProcessInfo.processInfo.systemUptime
+                    if (uptime - self.lastDiskCheckUptime) >= Self.diskSpacePollIntervalSeconds {
+                        self.lastDiskCheckUptime = uptime
+                        self.refreshAvailableDiskSpace(for: self.currentSettings)
+                        if let freeBytes = self.availableDiskBytes,
+                           freeBytes < ClipLibraryStore.minimumRecordingFreeSpaceBytes {
+                            Self.audioLogger.warning("Low disk space during recording (\(freeBytes, privacy: .public) bytes free). Auto-stopping cleanly.")
+                            Task { @MainActor [weak self] in
+                                _ = try? await self?.stopRecording(reason: .lowDiskSpace)
+                            }
+                            break
+                        }
+                    }
+                } else if let ringBuffer = relay.replayRingBuffer {
+                    if !self.isPaused && self.state.isActivelyBuffering {
+                        let stats = ringBuffer.currentStats()
+                        self.state = .buffering(
+                            secondsBuffered: stats.bufferedSeconds,
+                            estimatedRAMBytes: Int64(stats.estimatedBytes)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private func handleFatalRecordingWriteError(_ error: BackbufferError) async {
+        guard relay?.recordingWriter != nil else { return }
+        Self.audioLogger.error("Fatal recording write/encode error: \(error.localizedDescription, privacy: .public)")
+        _ = try? await stopRecording(reason: .fatalWriteError(error.localizedDescription))
     }
 
     private func handleUnexpectedStreamStop(stream stoppedStream: SCStream, error: Error?) async {
@@ -956,6 +1492,42 @@ final class CaptureCoordinator: ObservableObject {
         let oldRelay = relay
         stream = nil
         oldRelay?.setActiveStream(nil)
+
+        if let existingRelay = oldRelay, let writer = existingRelay.recordingWriter {
+            guard let error else {
+                _ = try? await stopRecording(reason: .streamInterrupted("Capture stream ended"))
+                return
+            }
+
+            let nsError = error as NSError
+            let disposition = StreamRecoveryPolicy.classifyStop(
+                domain: nsError.domain,
+                code: nsError.code,
+                localizedDescription: error.localizedDescription
+            )
+
+            switch disposition {
+            case .permissionDenied:
+                _ = try? await stopRecording(reason: .streamInterrupted("Screen Recording permission revoked"))
+                state = .permissionDenied
+                activeCaptureSummary = ""
+
+            case .userStoppedKeepBuffer:
+                _ = try? await stopRecording(reason: .streamInterrupted("Stopped by macOS"))
+
+            case .autoReconnect:
+                Self.audioLogger.warning(
+                    "SCStream stopped during active recording (\(nsError.domain) \(nsError.code)): \(error.localizedDescription, privacy: .public). Pausing writer and attempting reconnect."
+                )
+                wasUserPausedBeforeReconnect = isPaused
+                existingRelay.encoder.setKeepalivePaused(true)
+                if !wasUserPausedBeforeReconnect {
+                    writer.pause(at: CMClockGetTime(CMClockGetHostTimeClock()))
+                }
+                beginAutoReconnect(using: existingRelay, reason: error.localizedDescription)
+            }
+            return
+        }
 
         guard let error else {
             audioRouteMonitor.stop()
@@ -968,7 +1540,7 @@ final class CaptureCoordinator: ObservableObject {
             isPaused = false
             syncMicrophonePreviewStateWhenInactive()
             oldRelay?.encoder.invalidate()
-            oldRelay?.ringBuffer.clear()
+            oldRelay?.replayRingBuffer?.clear()
             state = .idle
             activeCaptureSummary = ""
             return
@@ -993,7 +1565,7 @@ final class CaptureCoordinator: ObservableObject {
             isPaused = false
             syncMicrophonePreviewStateWhenInactive()
             oldRelay?.encoder.invalidate()
-            oldRelay?.ringBuffer.clear()
+            oldRelay?.replayRingBuffer?.clear()
             state = .permissionDenied
             activeCaptureSummary = ""
 
@@ -1019,6 +1591,7 @@ final class CaptureCoordinator: ObservableObject {
     private func beginAutoReconnect(using existingRelay: StreamPipelineRelay, reason: String) {
         taskBag.recoveryTask?.cancel()
         let maxAttempts = StreamRecoveryPolicy.maxAutoReconnectAttempts
+        let isRecording = (existingRelay.recordingWriter != nil)
 
         taskBag.recoveryTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1026,7 +1599,17 @@ final class CaptureCoordinator: ObservableObject {
 
             for attempt in 1...maxAttempts {
                 guard !Task.isCancelled, self.relay === existingRelay else { return }
-                self.state = .reconnecting(attempt: attempt, maxAttempts: maxAttempts)
+                if let writer = existingRelay.recordingWriter {
+                    let stats = writer.currentStats(at: CMClockGetTime(CMClockGetHostTimeClock()))
+                    self.state = .recordingReconnecting(
+                        attempt: attempt,
+                        maxAttempts: maxAttempts,
+                        elapsedSeconds: stats.elapsedSeconds,
+                        fileBytes: stats.fileBytes
+                    )
+                } else {
+                    self.state = .reconnecting(attempt: attempt, maxAttempts: maxAttempts)
+                }
 
                 if let delay = StreamRecoveryPolicy.retryDelay(forAttempt: attempt) {
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -1047,7 +1630,11 @@ final class CaptureCoordinator: ObservableObject {
                     self.availableDisplays = shareable.displays
                 } catch {
                     if Self.isPermissionError(error) {
-                        await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        if isRecording {
+                            _ = try? await self.stopRecording(reason: .streamInterrupted("Screen Recording permission revoked"))
+                        } else {
+                            await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        }
                         self.state = .permissionDenied
                         return
                     }
@@ -1055,6 +1642,10 @@ final class CaptureCoordinator: ObservableObject {
                 }
 
                 guard let liveTarget = self.resolveLiveTarget(target, in: shareable) else {
+                    if isRecording {
+                        _ = try? await self.stopRecording(reason: .streamInterrupted("Capture target window closed"))
+                        return
+                    }
                     // Explicit window closed permanently; pause while keeping the ring buffer savable.
                     existingRelay.encoder.setKeepalivePaused(true)
                     self.isPaused = true
@@ -1070,6 +1661,10 @@ final class CaptureCoordinator: ObservableObject {
                     summary = resolvedSummary
                 case .awaiting(let allowedCount, let awaitingSummary):
                     self.activeCaptureSummary = awaitingSummary
+                    if isRecording {
+                        _ = try? await self.stopRecording(reason: .privacyLockClosed)
+                        return
+                    }
                     await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: true)
                     self.state = .awaitingAllowedApps(allowedCount: allowedCount)
                     return
@@ -1086,6 +1681,11 @@ final class CaptureCoordinator: ObservableObject {
 
                 if let activeDims = self.activePixelDimensions,
                    (activeDims.width != newDims.width || activeDims.height != newDims.height) {
+                    if isRecording {
+                        // Video dimensions changed mid-recording; cleanly finalize & save MP4 accumulated so far.
+                        _ = try? await self.stopRecording(reason: .streamInterrupted("Display resolution changed"))
+                        return
+                    }
                     // Display resolution changed mid-game: rebuild encoder cleanly for new dimensions.
                     do {
                         try await self.startCapture(target: liveTarget, settings: settings)
@@ -1106,7 +1706,11 @@ final class CaptureCoordinator: ObservableObject {
                 } catch {
                     existingRelay.setActiveStream(nil)
                     if Self.isPermissionError(error) {
-                        await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        if isRecording {
+                            _ = try? await self.stopRecording(reason: .streamInterrupted("Screen Recording permission revoked"))
+                        } else {
+                            await self.tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: false)
+                        }
                         self.state = .permissionDenied
                         return
                     }
@@ -1123,18 +1727,46 @@ final class CaptureCoordinator: ObservableObject {
                 self.activeTarget = liveTarget
                 self.activePixelDimensions = newDims
                 self.activeCaptureSummary = summary
+
+                if let writer = existingRelay.recordingWriter {
+                    let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
+                    if self.wasUserPausedBeforeReconnect {
+                        self.isPaused = true
+                        existingRelay.setPaused(true)
+                        let stats = writer.currentStats(at: nowHost)
+                        self.state = .recordingPaused(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+                    } else {
+                        self.isPaused = false
+                        writer.resume(at: nowHost)
+                        existingRelay.encoder.requestImmediateKeyframe()
+                        existingRelay.setPaused(false)
+                        let stats = writer.currentStats(at: nowHost)
+                        self.state = .recording(elapsedSeconds: stats.elapsedSeconds, fileBytes: stats.fileBytes)
+                    }
+                    self.wasUserPausedBeforeReconnect = false
+                    Self.audioLogger.info("Auto-recovered SCStream on attempt \(attempt, privacy: .public) during active recording.")
+                    return
+                }
+
                 self.isPaused = false
                 existingRelay.encoder.setKeepalivePaused(false)
-                let stats = existingRelay.ringBuffer.currentStats()
-                self.state = .buffering(
-                    secondsBuffered: stats.bufferedSeconds,
-                    estimatedRAMBytes: Int64(stats.estimatedBytes)
-                )
+                if let ringBuffer = existingRelay.replayRingBuffer {
+                    let stats = ringBuffer.currentStats()
+                    self.state = .buffering(
+                        secondsBuffered: stats.bufferedSeconds,
+                        estimatedRAMBytes: Int64(stats.estimatedBytes)
+                    )
+                }
                 Self.audioLogger.info("Auto-recovered SCStream on attempt \(attempt, privacy: .public) with ring buffer intact.")
                 return
             }
 
             guard !Task.isCancelled, self.relay === existingRelay else { return }
+            if isRecording {
+                // Recovery exhausted: cleanly finalize and save everything recorded so far.
+                _ = try? await self.stopRecording(reason: .streamInterrupted(reason))
+                return
+            }
             // Keep existingRelay + ringBuffer alive even on final error so buffered clips remain savable.
             self.state = .error("Capture target closed or interrupted: \(reason)")
         }
@@ -1142,12 +1774,13 @@ final class CaptureCoordinator: ObservableObject {
 
     private func refreshStreamForAudioRouteChange(_ route: OutputAudioRouteSnapshot) async {
         guard !isPaused,
-              state.isActivelyBuffering,
+              (state.isActivelyBuffering || state.isActivelyRecording),
               let oldStream = stream,
               let existingRelay = relay,
               let target = activeTarget ?? lastRequestedTarget,
               let settings = currentSettings,
-              !isSaving else {
+              !isSaving,
+              activeFinalizationTask == nil else {
             return
         }
 
@@ -1181,8 +1814,9 @@ final class CaptureCoordinator: ObservableObject {
         guard self.stream === oldStream,
               self.relay === existingRelay,
               !isPaused,
-              state.isActivelyBuffering,
-              !isSaving else {
+              (state.isActivelyBuffering || state.isActivelyRecording),
+              !isSaving,
+              activeFinalizationTask == nil else {
             return
         }
 
@@ -1195,6 +1829,10 @@ final class CaptureCoordinator: ObservableObject {
             summary = resolvedSummary
         case .awaiting(let allowedCount, let awaitingSummary):
             activeCaptureSummary = awaitingSummary
+            if existingRelay.recordingWriter != nil {
+                _ = try? await stopRecording(reason: .privacyLockClosed)
+                return
+            }
             await tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: true)
             state = .awaitingAllowedApps(allowedCount: allowedCount)
             return
@@ -1223,7 +1861,7 @@ final class CaptureCoordinator: ObservableObject {
         self.stream = nil
         try? await oldStream.stopCapture()
 
-        guard self.relay === existingRelay, !isPaused, !isSaving else {
+        guard self.relay === existingRelay, !isPaused, !isSaving, activeFinalizationTask == nil else {
             return
         }
 
@@ -1236,12 +1874,16 @@ final class CaptureCoordinator: ObservableObject {
             try await newStream.startCapture()
         } catch {
             existingRelay.setActiveStream(nil)
+            if let writer = existingRelay.recordingWriter, !isPaused {
+                wasUserPausedBeforeReconnect = false
+                writer.pause(at: CMClockGetTime(CMClockGetHostTimeClock()))
+            }
             beginAutoReconnect(using: existingRelay, reason: error.localizedDescription)
             return
         }
 
         // Guard against capture being stopped, paused, or replaced while awaiting newStream.startCapture().
-        guard self.relay === existingRelay, !isPaused else {
+        guard self.relay === existingRelay, !isPaused, activeFinalizationTask == nil else {
             existingRelay.setActiveStream(self.stream)
             try? await newStream.stopCapture()
             return
@@ -1250,11 +1892,40 @@ final class CaptureCoordinator: ObservableObject {
         self.stream = newStream
         self.activeTarget = liveTarget
         self.activeCaptureSummary = summary
+        if existingRelay.recordingWriter != nil {
+            existingRelay.encoder.requestImmediateKeyframe()
+        }
         existingRelay.encoder.setKeepalivePaused(false)
 
         Self.audioLogger.info(
             "Refreshed SCStream for audio route change: deviceID=\(route.deviceID, privacy: .public) sampleRate=\(route.nominalSampleRate, privacy: .public) bufferFrameSize=\(route.bufferFrameSize, privacy: .public)"
         )
+    }
+
+    private static func autoFinalizedMessage(
+        for reason: RecordingStopReason,
+        savedURL: URL?,
+        finishError: Error?
+    ) -> String? {
+        switch reason {
+        case .userRequested, .modeSwitch, .appQuit:
+            return nil
+        case .lowDiskSpace:
+            return "Recording auto-stopped — less than 500 MB disk space remaining"
+        case .privacyLockClosed:
+            return savedURL != nil
+                ? "Recording saved — allowed app closed"
+                : "Recording stopped — allowed app closed"
+        case .streamInterrupted(let detail):
+            return savedURL != nil
+                ? "Recording saved — capture interrupted (\(detail))"
+                : "Recording stopped — capture interrupted (\(detail))"
+        case .fatalWriteError(let detail):
+            if let finishError {
+                return "Recording stopped due to write error: \(finishError.localizedDescription)"
+            }
+            return "Recording stopped due to write error: \(detail)"
+        }
     }
 
     private static func makeStreamConfiguration(
@@ -1316,7 +1987,7 @@ final class CaptureCoordinator: ObservableObject {
     private func syncMicrophonePreviewStateWhenInactive() {
         if isMicPreviewMonitoringActive && (currentSettings?.recordMicrophone == true) {
             microphoneEngine.updateOutputTarget(
-                ringBuffer: nil,
+                audioSink: nil,
                 enablePreviewMeterOnly: true,
                 isMuted: currentSettings?.isMicrophoneMuted ?? false
             )

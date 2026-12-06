@@ -225,6 +225,8 @@ public final class VideoEncoder: @unchecked Sendable {
     private var keepaliveTimer: DispatchSourceTimer?
     private var isKeepalivePaused = false
     private var isInvalidated = true
+    private let keyframeFlagLock = NSLock()
+    private var forceNextKeyframe = false
 
     public init(
         width: Int,
@@ -442,6 +444,14 @@ public final class VideoEncoder: @unchecked Sendable {
         }
     }
 
+    /// Requests an immediate IDR keyframe on the next encoded video frame
+    /// (e.g., when resuming from pause or recovering a stream).
+    public func requestImmediateKeyframe() {
+        keyframeFlagLock.withLock {
+            forceNextKeyframe = true
+        }
+    }
+
     public func flush() throws {
         try queue.sync {
             guard !isInvalidated, let compressionSession = session else { return }
@@ -595,13 +605,22 @@ public final class VideoEncoder: @unchecked Sendable {
         pts: CMTime,
         duration: CMTime
     ) throws {
+        let shouldForceKeyframe = keyframeFlagLock.withLock { () -> Bool in
+            let requested = forceNextKeyframe
+            forceNextKeyframe = false
+            return requested
+        }
+        let frameProperties: CFDictionary? = shouldForceKeyframe
+            ? ([kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary)
+            : nil
+
         var flagsOut = VTEncodeInfoFlags()
         let status = VTCompressionSessionEncodeFrame(
             compressionSession,
             imageBuffer: pixelBuffer,
             presentationTimeStamp: pts,
             duration: duration,
-            frameProperties: nil,
+            frameProperties: frameProperties,
             sourceFrameRefcon: nil,
             infoFlagsOut: &flagsOut
         )

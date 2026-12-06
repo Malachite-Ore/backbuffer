@@ -4,6 +4,8 @@ public enum BuiltInCueKind: String, CaseIterable, Sendable {
     case medalDoubleChime
     case cameraShutter
     case blockedThud
+    case recordStart
+    case recordStop
 }
 
 public enum SaveSoundCueLibrary {
@@ -135,6 +137,78 @@ public enum SaveSoundCueLibrary {
                     let env = attack * exp(-t2 / 0.022)
                     let tailFade = t > 0.120 ? max(0.0, (0.125 - t) / 0.005) : 1.0
                     sample += 0.38 * sin(2.0 * .pi * phase2) * env * tailFade
+                }
+
+                let clamped = max(-0.85, min(0.85, sample))
+                buffer[i] = Int16((clamped * 32767.0).rounded())
+            }
+            return buffer
+
+        case .recordStart:
+            // Crisp, warm rising two-note blip (~135 ms, lower-key than Medal save chime).
+            let totalFrames = Int((0.135 * sr).rounded())
+            var buffer = [Int16](repeating: 0, count: totalFrames)
+
+            for i in 0..<totalFrames {
+                let t = Double(i) / sr
+                var sample = 0.0
+
+                // Note 1: warm E5 (659.25 Hz) at t = 0.0s
+                if t <= 0.072 {
+                    let attack = min(1.0, t / 0.004)
+                    let decay = exp(-t / 0.026)
+                    let env = attack * decay
+                    let fund = sin(2.0 * .pi * 659.25 * t)
+                    let harmonic = sin(2.0 * .pi * 1318.51 * t)
+                    sample += (0.34 * fund + 0.08 * harmonic) * env
+                }
+
+                // Note 2: warm A5 (880.00 Hz) lift at t = 0.055s
+                let t2 = t - 0.055
+                if t2 >= 0.0 {
+                    let attack = min(1.0, t2 / 0.004)
+                    let decay = exp(-t2 / 0.032)
+                    let tailFade = t > 0.129 ? max(0.0, (0.135 - t) / 0.006) : 1.0
+                    let env = attack * decay * tailFade
+                    let fund = sin(2.0 * .pi * 880.00 * t2)
+                    let harmonic = sin(2.0 * .pi * 1760.00 * t2)
+                    sample += (0.38 * fund + 0.09 * harmonic) * env
+                }
+
+                let clamped = max(-0.85, min(0.85, sample))
+                buffer[i] = Int16((clamped * 32767.0).rounded())
+            }
+            return buffer
+
+        case .recordStop:
+            // Crisp descending two-note confirmation (~155 ms).
+            let totalFrames = Int((0.155 * sr).rounded())
+            var buffer = [Int16](repeating: 0, count: totalFrames)
+
+            for i in 0..<totalFrames {
+                let t = Double(i) / sr
+                var sample = 0.0
+
+                // Note 1: warm A5 (880.00 Hz) at t = 0.0s
+                if t <= 0.076 {
+                    let attack = min(1.0, t / 0.004)
+                    let decay = exp(-t / 0.028)
+                    let env = attack * decay
+                    let fund = sin(2.0 * .pi * 880.00 * t)
+                    let harmonic = sin(2.0 * .pi * 1760.00 * t)
+                    sample += (0.34 * fund + 0.08 * harmonic) * env
+                }
+
+                // Note 2: warm E5 (659.25 Hz) settle at t = 0.060s
+                let t2 = t - 0.060
+                if t2 >= 0.0 {
+                    let attack = min(1.0, t2 / 0.004)
+                    let decay = exp(-t2 / 0.038)
+                    let tailFade = t > 0.149 ? max(0.0, (0.155 - t) / 0.006) : 1.0
+                    let env = attack * decay * tailFade
+                    let fund = sin(2.0 * .pi * 659.25 * t2)
+                    let harmonic = sin(2.0 * .pi * 1318.51 * t2)
+                    sample += (0.36 * fund + 0.08 * harmonic) * env
                 }
 
                 let clamped = max(-0.85, min(0.85, sample))

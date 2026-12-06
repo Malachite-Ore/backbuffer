@@ -56,6 +56,26 @@ final class SaveCuePlayer {
         return .playedBuiltIn(.blockedThud)
     }
 
+    @discardableResult
+    func playRecordStart(settings: CaptureSettings) -> SaveCuePlayOutcome {
+        guard settings.playSoundOnSave else {
+            stop()
+            return .skippedDisabled
+        }
+        playBuiltInWAV(.recordStart, volume: 0.78)
+        return .playedBuiltIn(.recordStart)
+    }
+
+    @discardableResult
+    func playRecordStop(settings: CaptureSettings) -> SaveCuePlayOutcome {
+        guard settings.playSoundOnSave else {
+            stop()
+            return .skippedDisabled
+        }
+        playBuiltInWAV(.recordStop, volume: 0.80)
+        return .playedBuiltIn(.recordStop)
+    }
+
     func stop() {
         activePlayer?.stop()
         activePlayer = nil
