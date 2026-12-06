@@ -194,6 +194,9 @@ impl WgcCaptureSource {
             item_size,
         )?;
         let session = frame_pool.CreateCaptureSession(&item)?;
+        // Hide the yellow Windows Graphics Capture border on Windows 11 (build 20348+).
+        // Older Windows 10 builds return E_NOINTERFACE from IGraphicsCaptureSession3, so ignore errors.
+        let _ = session.SetIsBorderRequired(false);
 
         let closed = Arc::new(AtomicBool::new(false));
         let closed_clone = Arc::clone(&closed);
@@ -211,6 +214,11 @@ impl WgcCaptureSource {
             size,
             strategy,
         })
+    }
+
+    /// Returns whether Windows reports the WGC capture border as active (`Some(false)` on Windows 11+).
+    pub fn is_border_required(&self) -> Option<bool> {
+        self.session.IsBorderRequired().ok()
     }
 
     pub fn format_display_title() -> HSTRING {

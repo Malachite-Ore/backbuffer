@@ -2,7 +2,7 @@ use backbuffer_capture::audio_wasapi::{WasapiAudioCapture, supports_process_loop
 use backbuffer_capture::capture_dxgi::{
     CaptureSelectionStrategy, CaptureSource, DxgiDuplicationSource, choose_display_strategy,
 };
-use backbuffer_capture::capture_wgc::enumerate_capturable_windows;
+use backbuffer_capture::capture_wgc::{WgcCaptureSource, enumerate_capturable_windows};
 use backbuffer_capture::d3d11_device::NvidiaGpuDevice;
 use backbuffer_core::ring_buffer::RingBufferSink;
 use std::sync::Arc;
@@ -61,4 +61,22 @@ fn live_dxgi_and_wasapi_smoke_test() {
     let audio = WasapiAudioCapture::start(sink).expect("WasapiAudioCapture::start");
     std::thread::sleep(Duration::from_millis(500));
     drop(audio);
+}
+
+#[test]
+#[ignore = "requires live Windows 11 desktop session and NVIDIA GPU"]
+fn live_wgc_disables_yellow_border_on_windows_11() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MonitorFromPoint(pt: windows::Win32::Foundation::POINT, dwFlags: u32) -> isize;
+    }
+    let gpu = NvidiaGpuDevice::create_first_nvidia().expect("NVIDIA GPU");
+    let hmon = unsafe { MonitorFromPoint(windows::Win32::Foundation::POINT { x: 0, y: 0 }, 1) };
+    let wgc = WgcCaptureSource::for_primary_monitor(&gpu, hmon, false)
+        .expect("WgcCaptureSource::for_primary_monitor");
+    assert_eq!(
+        wgc.is_border_required(),
+        Some(false),
+        "Windows 11 WGC capture session must disable the yellow border"
+    );
 }
