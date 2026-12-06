@@ -77,7 +77,18 @@ impl CaptureCoordinator {
                 if let Ok(dxgi) = crate::capture_dxgi::DxgiDuplicationSource::new(&shared_gpu, 0) {
                     Ok(Box::new(dxgi))
                 } else {
+                    let win_build = crate::capture_dxgi::current_windows_build_number();
+                    if crate::capture_dxgi::choose_optimus_display_strategy(win_build)
+                        == CaptureSelectionStrategy::DxgiOptimusIgpu
+                    {
+                        if let Ok(igpu_dxgi) =
+                            crate::capture_dxgi::DxgiOptimusIgpuSource::new(&shared_gpu)
+                        {
+                            return Ok(Box::new(igpu_dxgi));
+                        }
+                    }
                     // Optimus fallback: primary monitor via WGC on the NVIDIA D3D11 device
+                    // (borderless & zero-copy on Windows 11; fallback if iGPU DXGI fails on Windows 10)
                     #[link(name = "user32")]
                     unsafe extern "system" {
                         fn MonitorFromPoint(pt: windows::Win32::Foundation::POINT, dwFlags: u32) -> isize;
@@ -268,6 +279,7 @@ impl CaptureCoordinator {
 
                     let strat = match src.strategy() {
                         CaptureSelectionStrategy::DxgiDuplication => "DxgiDuplication",
+                        CaptureSelectionStrategy::DxgiOptimusIgpu => "DxgiOptimusIgpu",
                         CaptureSelectionStrategy::WgcOptimusFallback => "WgcOptimusFallback",
                         CaptureSelectionStrategy::WgcExplicitWindow => "WgcExplicitWindow",
                     };
