@@ -153,8 +153,15 @@ final class ClipCompressorAndTrimmerTests: XCTestCase {
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try XCTUnwrap(tracks.first)
         let naturalSize = try await track.load(.naturalSize)
-        XCTAssertEqual(Int(naturalSize.width.rounded()), 1280)
-        XCTAssertEqual(Int(naturalSize.height.rounded()), 720)
+        let outWidth = Int(naturalSize.width.rounded())
+        let outHeight = Int(naturalSize.height.rounded())
+        // Pass 1 targets 1280x720; software H.264 encoders (Intel CI) may trigger pass 2
+        // downscale (e.g. 832x468) to satisfy the strict 750 KB cap while keeping 16:9.
+        XCTAssertLessThanOrEqual(outWidth, 1280)
+        XCTAssertLessThanOrEqual(outHeight, 720)
+        XCTAssertGreaterThan(outWidth, 0)
+        XCTAssertGreaterThan(outHeight, 0)
+        XCTAssertEqual(Double(outWidth) / Double(outHeight), 16.0 / 9.0, accuracy: 0.05)
     }
 
     func testTrimLosslessAndTrimCompressed() async throws {
