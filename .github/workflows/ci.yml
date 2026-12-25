@@ -46,6 +46,10 @@ jobs:
       - name: Render Retina UI Previews
         run: |
           set -o pipefail
+          if [ "${RUNNER_ARCH:-}" != "ARM64" ]; then
+            echo "Skipping headless SwiftUI ImageRenderer UI previews on ${RUNNER_ARCH:-unknown} runner (macos-15-intel VMs lack Metal GPU hardware)." | tee ci-output/previews.log
+            exit 0
+          fi
           BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
           APP_BIN="$BIN_DIR/BackbufferApp"
           if [ ! -x "$APP_BIN" ]; then
