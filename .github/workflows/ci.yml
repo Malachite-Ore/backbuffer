@@ -18,8 +18,8 @@ concurrency:
 jobs:
   build-and-verify:
     name: Build, Test & Package Universal macOS App
-    runs-on: macos-latest
-    timeout-minutes: 15
+    runs-on: macos-15-intel
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
