@@ -1,0 +1,277 @@
+Building for debugging...
+[0/12] /Users/runner/work/backbuffer/backbuffer/.build/x86_64-apple-macosx/debug/BackbufferPackageTests.derived/runner.swift
+[1/12] Write sources
+[5/12] Write BackbufferApp-entitlement.plist
+[6/12] Write swift-version--79AA4F9932D1E87A.txt
+[8/31] Compiling BackbufferCore AppIdentityResolver.swift
+[9/31] Compiling BackbufferCore AppUpdatePolicy.swift
+[10/31] Compiling BackbufferCore AudioPCMTrackMixer.swift
+[11/31] Compiling BackbufferCore AudioSampleExtractor.swift
+[12/31] Compiling BackbufferCore CaptureDimensionCalculator.swift
+[13/31] Compiling BackbufferCore CaptureSink.swift
+[14/31] Compiling BackbufferCore Models.swift
+[15/31] Compiling BackbufferCore RecordingDiagnostics.swift
+[16/31] Compiling BackbufferCore RecordingTimelineClock.swift
+[17/31] Compiling BackbufferCore ReplayRingBuffer.swift
+[18/31] Compiling BackbufferCore SampleBufferMuxHelpers.swift
+[19/31] Compiling BackbufferCore SaveSoundCueLibrary.swift
+[20/36] Emitting module BackbufferCore
+[21/36] Compiling BackbufferCore ClipCompressor.swift
+[22/36] Compiling BackbufferCore ClipLibraryStore.swift
+[23/36] Compiling BackbufferCore ClipMuxer.swift
+[24/36] Compiling BackbufferCore ClipTrimmer.swift
+[25/36] Compiling BackbufferCore HotKeyShortcut.swift
+[26/36] Compiling BackbufferCore LiveAudioTrackMixer.swift
+[27/36] Compiling BackbufferCore ScreenCaptureDiagnostics.swift
+[28/36] Compiling BackbufferCore SettingsStore.swift
+[29/36] Compiling BackbufferCore StreamRecoveryPolicy.swift
+[30/36] Compiling BackbufferCore StreamingRecordingWriter.swift
+[31/36] Compiling BackbufferCore VideoEncoder.swift
+[32/62] Compiling BackbufferCoreTests ClipCompressorAndTrimmerTests.swift
+[33/62] Compiling BackbufferCoreTests ClipLibraryStoreTests.swift
+[34/62] Compiling BackbufferApp PreviewRenderer.swift
+[35/62] Compiling BackbufferApp SaveCuePlayer.swift
+[36/66] Compiling BackbufferCoreTests RecordModeCoreTests.swift
+[37/66] Compiling BackbufferCoreTests RecordingDiagnosticsAndUpdaterTests.swift
+[38/66] Compiling BackbufferCoreTests ReplayRingBufferTests.swift
+[39/66] Compiling BackbufferCoreTests AppIdentityResolverTests.swift
+[40/66] Compiling BackbufferCoreTests AudioMixerAndPrivacyTests.swift
+[41/66] Emitting module BackbufferApp
+[42/66] Compiling BackbufferApp FilmstripTimelineView.swift
+[43/66] Compiling BackbufferApp HotKeyManager.swift
+[44/66] Compiling BackbufferApp HotKeyRecorderView.swift
+[45/66] Compiling BackbufferCoreTests MicSampleConverterTests.swift
+[53/69] Emitting module BackbufferCoreTests
+[58/69] Compiling BackbufferCoreTests VideoEncoderAndMuxerTests.swift
+[59/69] Compiling BackbufferApp SettingsWindowView.swift
+[60/69] Compiling BackbufferApp SystemAudioRouteMonitor.swift
+[61/69] Compiling BackbufferApp Theme.swift
+[61/69] Write Objects.LinkFileList
+[62/69] Linking BackbufferApp
+[63/69] Applying BackbufferApp
+[65/69] Compiling BackbufferCoreTests StreamRecoveryPolicyTests.swift
+[66/69] Compiling BackbufferCoreTests TestMediaFactory.swift
+[68/71] Compiling BackbufferPackageTests runner.swift
+[69/71] Emitting module BackbufferPackageTests
+[69/71] Write Objects.LinkFileList
+[70/71] Linking BackbufferPackageTests
+Build complete! (91.89s)
+Test Suite 'All tests' started at 2026-12-25 21:03:16.204.
+Test Suite 'BackbufferPackageTests.xctest' started at 2026-12-25 21:03:16.205.
+Test Suite 'AppIdentityResolverTests' started at 2026-12-25 21:03:16.205.
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testCaptureSettingsIsApplicationAllowedWithSharedRuntimeAndUnbundledJava]' started.
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testCaptureSettingsIsApplicationAllowedWithSharedRuntimeAndUnbundledJava]' passed (0.004 seconds).
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testMatchingIdentifiersCrossMatchJavaWithoutLeakingToTLauncher]' started.
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testMatchingIdentifiersCrossMatchJavaWithoutLeakingToTLauncher]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testResolvedPresentationMinecraftTLauncherAndOrdinaryApps]' started.
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testResolvedPresentationMinecraftTLauncherAndOrdinaryApps]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testSharedRuntimeDetectionAndTLauncherVsJavaSeparation]' started.
+Test Case '-[BackbufferCoreTests.AppIdentityResolverTests testSharedRuntimeDetectionAndTLauncherVsJavaSeparation]' passed (0.001 seconds).
+Test Suite 'AppIdentityResolverTests' passed at 2026-12-25 21:03:16.212.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'AudioMixerAndPrivacyTests' started at 2026-12-25 21:03:16.212.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testAudioPCMTrackMixerMixingClampingAndGainScaling]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testAudioPCMTrackMixerMixingClampingAndGainScaling]' passed (0.101 seconds).
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testAudioPCMTrackMixerMonoFloatPlanarAndResampling]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testAudioPCMTrackMixerMonoFloatPlanarAndResampling]' passed (0.042 seconds).
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testCaptureSettingsPrivacyAllowlistAndBlockedModes]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testCaptureSettingsPrivacyAllowlistAndBlockedModes]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testReplayRingBufferMicAppendWindowEvictionAndSyncSnapshot]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testReplayRingBufferMicAppendWindowEvictionAndSyncSnapshot]' passed (0.596 seconds).
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testSystemOnlySampleRateSwitchingAndCrystalDriftSnappingProducesSeamlessMP4]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testSystemOnlySampleRateSwitchingAndCrystalDriftSnappingProducesSeamlessMP4]' passed (6.921 seconds).
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testThreeTrackMuxAndClipCompressorEnabledTrackFiltering]' started.
+Test Case '-[BackbufferCoreTests.AudioMixerAndPrivacyTests testThreeTrackMuxAndClipCompressorEnabledTrackFiltering]' passed (16.101 seconds).
+Test Suite 'AudioMixerAndPrivacyTests' passed at 2026-12-25 21:03:39.975.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 23.762 (23.763) seconds
+Test Suite 'ClipCompressorAndTrimmerTests' started at 2026-12-25 21:03:39.975.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testBitrateCalculationAndSmart720pDownscale]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testBitrateCalculationAndSmart720pDownscale]' passed (0.003 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorDownscales1080pTo720pWhenTargetBitrateLow]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorDownscales1080pTo720pWhenTargetBitrateLow]' passed (51.528 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorEnforcesHardByteCeilingAndPreservesMasterSHA256]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorEnforcesHardByteCeilingAndPreservesMasterSHA256]' passed (13.115 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorSkipsAlreadySmallMaster]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorSkipsAlreadySmallMaster]' passed (1.568 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorSupportsHEVCCodec]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testCompressorSupportsHEVCCodec]' passed (41.557 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testTrimLosslessAndTrimCompressed]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testTrimLosslessAndTrimCompressed]' passed (18.429 seconds).
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testTrimRangeValidationRejectsInvalidBounds]' started.
+Test Case '-[BackbufferCoreTests.ClipCompressorAndTrimmerTests testTrimRangeValidationRejectsInvalidBounds]' passed (2.461 seconds).
+Test Suite 'ClipCompressorAndTrimmerTests' passed at 2026-12-25 21:05:48.636.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 128.660 (128.661) seconds
+Test Suite 'ClipLibraryStoreTests' started at 2026-12-25 21:05:48.636.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testInitCreatesMastersAndSharedDirectories]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testInitCreatesMastersAndSharedDirectories]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testLoadClipsSortsNewestFirstAndReadsMetadata]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testLoadClipsSortsNewestFirstAndReadsMetadata]' passed (17.701 seconds).
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testResolveShareClipLazilyRecompressesWhenCapLowered]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testResolveShareClipLazilyRecompressesWhenCapLowered]' passed (21.196 seconds).
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testThumbnailsAndDeletePairOrShareOnly]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testThumbnailsAndDeletePairOrShareOnly]' passed (2.203 seconds).
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testTrimShareURLDoesNotOverwriteFullShareFile]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testTrimShareURLDoesNotOverwriteFullShareFile]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testUniqueMasterURLCollisionDisambiguation]' started.
+Test Case '-[BackbufferCoreTests.ClipLibraryStoreTests testUniqueMasterURLCollisionDisambiguation]' passed (0.003 seconds).
+Test Suite 'ClipLibraryStoreTests' passed at 2026-12-25 21:06:29.744.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 41.107 (41.108) seconds
+Test Suite 'MicSampleConverterTests' started at 2026-12-25 21:06:29.744.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests test24BitPackedAndContainerSignedIntLPCM]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests test24BitPackedAndContainerSignedIntLPCM]' passed (0.003 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testEndToEndMono44100MicAndSystemViaAudioPCMTrackMixer]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testEndToEndMono44100MicAndSystemViaAudioPCMTrackMixer]' passed (0.023 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testMono16000Int16AndMultiChannelSelection]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testMono16000Int16AndMultiChannelSelection]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testMono44100Float32ToStereoInt16AndZeroOut]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testMono44100Float32ToStereoInt16AndZeroOut]' passed (0.010 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testPlanarTwoChannelFloat32AndFloat64Stereo]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testPlanarTwoChannelFloat32AndFloat64Stereo]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testReplayRingBufferSnapshotWithMicOverlappingBoundaryChunks]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testReplayRingBufferSnapshotWithMicOverlappingBoundaryChunks]' passed (0.046 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testSegmentedFourBufferPlanarAndMultiSliceInterleavedAndMBytesPerFrameBug]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testSegmentedFourBufferPlanarAndMultiSliceInterleavedAndMBytesPerFrameBug]' passed (0.006 seconds).
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testZeroSilenceVsQuietRoomNoiseTelemetry]' started.
+Test Case '-[BackbufferCoreTests.MicSampleConverterTests testZeroSilenceVsQuietRoomNoiseTelemetry]' passed (0.002 seconds).
+Test Suite 'MicSampleConverterTests' passed at 2026-12-25 21:06:29.836.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.091 (0.092) seconds
+Test Suite 'RecordModeCoreTests' started at 2026-12-25 21:06:29.836.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testClipLibraryStoreRecordingsScanningExclusionTrimRoutingAndDiskSpace]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testClipLibraryStoreRecordingsScanningExclusionTrimRoutingAndDiskSpace]' passed (7.515 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testLegacyV12SettingsJSONDecodesWithRecordModeDefaultsAndRoundTrips]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testLegacyV12SettingsJSONDecodesWithRecordModeDefaultsAndRoundTrips]' passed (0.012 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testLiveAudioTrackMixerSyncGainMuteStemsAndPauseAlignment]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testLiveAudioTrackMixerSyncGainMuteStemsAndPauseAlignment]' passed (0.082 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordHotKeyBehaviorOrderDescriptionsAndHotKeyPresets]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordHotKeyBehaviorOrderDescriptionsAndHotKeyPresets]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordingTimelineClockMultiPausePTSRebasingAndFrozenElapsed]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordingTimelineClockMultiPausePTSRebasingAndFrozenElapsed]' passed (0.013 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordStartAndStopSoundCuesAreValidDistinctWAVs]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testRecordStartAndStopSoundCuesAreValidDistinctWAVs]' passed (0.149 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testReplayRingBufferConformsToCaptureSink]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testReplayRingBufferConformsToCaptureSink]' passed (0.006 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testStreamingRecordingWriterFragmentedMP4MultiPauseResumeAndTrackCounts]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testStreamingRecordingWriterFragmentedMP4MultiPauseResumeAndTrackCounts]' passed (6.260 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testStreamingRecordingWriterStopsBeforeFirstKeyframeReturnsCancelledEmpty]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testStreamingRecordingWriterStopsBeforeFirstKeyframeReturnsCancelledEmpty]' passed (0.004 seconds).
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testVideoEncoderRequestImmediateKeyframeForcesIDR]' started.
+Test Case '-[BackbufferCoreTests.RecordModeCoreTests testVideoEncoderRequestImmediateKeyframeForcesIDR]' passed (0.837 seconds).
+Test Suite 'RecordModeCoreTests' passed at 2026-12-25 21:06:44.717.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 14.879 (14.881) seconds
+Test Suite 'RecordingDiagnosticsAndUpdaterTests' started at 2026-12-25 21:06:44.717.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testClassifyUpdateDistinguishesPatchFromFeatureAndMajor]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testClassifyUpdateDistinguishesPatchFromFeatureAndMajor]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testLegacySettingsJSONDefaultsAutoInstallPatchUpdatesToTrue]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testLegacySettingsJSONDefaultsAutoInstallPatchUpdatesToTrue]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testLowDiskGuardRequiresTwoConsecutiveReadingsAndIgnoresNilOrZeroGlitch]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testLowDiskGuardRequiresTwoConsecutiveReadingsAndIgnoresNilOrZeroGlitch]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testPrivacyFilterUpdateSuppressedWhenSignatureUnchanged]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testPrivacyFilterUpdateSuppressedWhenSignatureUnchanged]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testPrivacyLossTrackerRequiresTwoConsecutiveMissesAndResetsOnRecovery]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testPrivacyLossTrackerRequiresTwoConsecutiveMissesAndResetsOnRecovery]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testRecordingEventLogAppendsAndRotatesAtMaxLines]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testRecordingEventLogAppendsAndRotatesAtMaxLines]' passed (0.088 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSelectMacOSReleaseIgnoresWindowsPrereleasesAndDrafts]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSelectMacOSReleaseIgnoresWindowsPrereleasesAndDrafts]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSemanticVersionParsingAndComparison]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSemanticVersionParsingAndComparison]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSettingsStorePersistsAutoStopEventAndAttemptedUpdateVersion]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testSettingsStorePersistsAutoStopEventAndAttemptedUpdateVersion]' passed (0.007 seconds).
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testShouldAutoInstallSilentlyEnforcesAllSafetyGuards]' started.
+Test Case '-[BackbufferCoreTests.RecordingDiagnosticsAndUpdaterTests testShouldAutoInstallSilentlyEnforcesAllSafetyGuards]' passed (0.000 seconds).
+Test Suite 'RecordingDiagnosticsAndUpdaterTests' passed at 2026-12-25 21:06:44.819.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.101 (0.102) seconds
+Test Suite 'ReplayRingBufferTests' started at 2026-12-25 21:06:44.819.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testAudioEvictionDecoupledWhenVideoStalls]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testAudioEvictionDecoupledWhenVideoStalls]' passed (1.838 seconds).
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testConcurrentAppendAndSnapshotThreadSafety]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testConcurrentAppendAndSnapshotThreadSafety]' passed (1.024 seconds).
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotClampsAudioToVideoSpan]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotClampsAudioToVideoSpan]' passed (0.911 seconds).
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotShortAndEmptyBuffer]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotShortAndEmptyBuffer]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotStartsOnKeyframeAndTrimsExpiredSegments]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testSnapshotStartsOnKeyframeAndTrimsExpiredSegments]' passed (0.023 seconds).
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testUpdateMaxBufferSecondsShrinksRetainedPackets]' started.
+Test Case '-[BackbufferCoreTests.ReplayRingBufferTests testUpdateMaxBufferSecondsShrinksRetainedPackets]' passed (0.025 seconds).
+Test Suite 'ReplayRingBufferTests' passed at 2026-12-25 21:06:48.643.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 3.822 (3.824) seconds
+Test Suite 'SaveSoundCueTests' started at 2026-12-25 21:06:48.643.
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testBuiltInWAVPayloadsAreValidStereoPCMAndPlayableByAVAudioPlayer]' started.
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testBuiltInWAVPayloadsAreValidStereoPCMAndPlayableByAVAudioPlayer]' passed (0.115 seconds).
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testCaptureSettingsSaveSoundBackwardsCompatibilityAndLabels]' started.
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testCaptureSettingsSaveSoundBackwardsCompatibilityAndLabels]' passed (0.002 seconds).
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testSaveSoundStoreUncappedImportReplacementAndTraversalSafety]' started.
+Test Case '-[BackbufferCoreTests.SaveSoundCueTests testSaveSoundStoreUncappedImportReplacementAndTraversalSafety]' passed (0.045 seconds).
+Test Suite 'SaveSoundCueTests' passed at 2026-12-25 21:06:48.805.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.162 (0.162) seconds
+Test Suite 'ScreenCaptureDiagnosticsTests' started at 2026-12-25 21:06:48.806.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testClassifyInstallLocationVariants]' started.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testClassifyInstallLocationVariants]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testComputeExecutableSHA256DeterministicAndMissingSafe]' started.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testComputeExecutableSHA256DeterministicAndMissingSafe]' passed (0.005 seconds).
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testEvaluateStaleTCCAutoResetAllDecisions]' started.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testEvaluateStaleTCCAutoResetAllDecisions]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testIsScreenCapturePermissionErrorFiltering]' started.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testIsScreenCapturePermissionErrorFiltering]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testSettingsStoreTCCHashHistoryAndResetPreservation]' started.
+Test Case '-[BackbufferCoreTests.ScreenCaptureDiagnosticsTests testSettingsStoreTCCHashHistoryAndResetPreservation]' passed (0.007 seconds).
+Test Suite 'ScreenCaptureDiagnosticsTests' passed at 2026-12-25 21:06:48.822.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.016 (0.017) seconds
+Test Suite 'SettingsStoreTests' started at 2026-12-25 21:06:48.822.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testAppPrivacyModeApplicationFiltering]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testAppPrivacyModeApplicationFiltering]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testBackwardsCompatibleV101JSONDecodingAndStoreNormalization]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testBackwardsCompatibleV101JSONDecodingAndStoreNormalization]' passed (0.007 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testComputeTargetDimensionsOddAnd5KClamp]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testComputeTargetDimensionsOddAnd5KClamp]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testDefaultBalanced1080p60FitsUnder20MB]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testDefaultBalanced1080p60FitsUnder20MB]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testDefaultSaveClipIsControlShiftSAndPresetsExist]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testDefaultSaveClipIsControlShiftSAndPresetsExist]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testHotKeyValidationAndStandaloneRules]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testHotKeyValidationAndStandaloneRules]' passed (0.004 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testMicrophoneRAMAndSeparateStemsEstimator]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testMicrophoneRAMAndSeparateStemsEstimator]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testPostMasterAndNative4KScaling]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testPostMasterAndNative4KScaling]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testSettingsStorePersistenceRoundTrip]' started.
+Test Case '-[BackbufferCoreTests.SettingsStoreTests testSettingsStorePersistenceRoundTrip]' passed (0.006 seconds).
+Test Suite 'SettingsStoreTests' passed at 2026-12-25 21:06:48.845.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.021 (0.023) seconds
+Test Suite 'StreamRecoveryPolicyTests' started at 2026-12-25 21:06:48.845.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testAudioRouteRefreshIgnoresBufferFrameSizeJitter]' started.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testAudioRouteRefreshIgnoresBufferFrameSizeJitter]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifyPermissionDenied]' started.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifyPermissionDenied]' passed (0.000 seconds).
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifySystemStoppedStreamAutoReconnects]' started.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifySystemStoppedStreamAutoReconnects]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifyUserStoppedKeepsBuffer]' started.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testClassifyUserStoppedKeepsBuffer]' passed (0.001 seconds).
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testRetryDelaySchedule]' started.
+Test Case '-[BackbufferCoreTests.StreamRecoveryPolicyTests testRetryDelaySchedule]' passed (0.001 seconds).
+Test Suite 'StreamRecoveryPolicyTests' passed at 2026-12-25 21:06:48.849.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'VideoEncoderAndMuxerTests' started at 2026-12-25 21:06:48.849.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testCFRKeepaliveEmitsConstantFramesWhenLiveInputStalls]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testCFRKeepaliveEmitsConstantFramesWhenLiveInputStalls]' passed (0.461 seconds).
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testClipMuxerNormalizesPlanarAudioAndPreClipOverlap]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testClipMuxerNormalizesPlanarAudioAndPreClipOverlap]' passed (1.433 seconds).
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testEncodeAndMuxNormalizedZeroStartMP4]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testEncodeAndMuxNormalizedZeroStartMP4]' passed (10.787 seconds).
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testEncoderHandlesOddDimensionsSafely]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testEncoderHandlesOddDimensionsSafely]' passed (7.870 seconds).
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testMultiTrackAudioSeamWritesTwoDiscreteAudioTracks]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testMultiTrackAudioSeamWritesTwoDiscreteAudioTracks]' passed (1.546 seconds).
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testMuxVideoOnlyWhenAudioChunksEmpty]' started.
+Test Case '-[BackbufferCoreTests.VideoEncoderAndMuxerTests testMuxVideoOnlyWhenAudioChunksEmpty]' passed (2.229 seconds).
+Test Suite 'VideoEncoderAndMuxerTests' passed at 2026-12-25 21:07:13.175.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 24.325 (24.327) seconds
+Test Suite 'BackbufferPackageTests.xctest' passed at 2026-12-25 21:07:13.176.
+	 Executed 85 tests, with 0 failures (0 unexpected) in 236.955 (236.971) seconds
+Test Suite 'All tests' passed at 2026-12-25 21:07:13.177.
+	 Executed 85 tests, with 0 failures (0 unexpected) in 236.955 (236.973) seconds
+◇ Test run started.
+↳ Testing Library Version: 124.4
+↳ Target Platform: x86_64-apple-macos14.0
+✔ Test run with 0 tests passed after 0.002 seconds.
