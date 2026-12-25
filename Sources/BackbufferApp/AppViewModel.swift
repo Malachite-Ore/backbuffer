@@ -149,6 +149,7 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var isExportingTrim: Bool = false
     @Published private(set) var isLoadingLibrary: Bool = false
     @Published var toast: ToastBanner?
+    @Published var persistentAutoStopBanner: RecordingStopEvent?
 
     @Published private(set) var targetOptions: [CaptureTargetOption] = []
     @Published var selectedTargetID: String?
@@ -172,6 +173,7 @@ final class AppViewModel: ObservableObject {
     let player: AVPlayer
     let saveSoundStore = SaveSoundStore()
     let saveCuePlayer = SaveCuePlayer()
+    let appUpdater = AppUpdater()
     var onRequestOpenSettingsWindow: (() -> Void)?
 
     private let settingsStore: SettingsStore
@@ -180,6 +182,7 @@ final class AppViewModel: ObservableObject {
     private let launchServicesEnabled: Bool
     private var coordinatorCancellable: AnyCancellable?
     private var microphoneCancellable: AnyCancellable?
+    private var updaterCancellable: AnyCancellable?
     private let cleanupBag: ViewModelCleanupBag
     private var hasBootstrapped = false
     private var lastActiveRecheckUptime: TimeInterval = 0
@@ -202,10 +205,14 @@ final class AppViewModel: ObservableObject {
 
         if launchServices {
             self.libraryStore = try? ClipLibraryStore(settings: loadedSettings)
+            self.persistentAutoStopBanner = settingsStore.lastAutoStopEvent()
             self.coordinatorCancellable = captureCoordinator.objectWillChange.sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
             self.microphoneCancellable = captureCoordinator.microphoneEngine.objectWillChange.sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            self.updaterCancellable = appUpdater.objectWillChange.sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
             self.cleanupBag.didBecomeActiveObserver = NotificationCenter.default.addObserver(
@@ -218,18 +225,21 @@ final class AppViewModel: ObservableObject {
                 }
             }
             setupPlayerObservers()
-            captureCoordinator.onRecordingAutoFinalized = { [weak self] savedURL, message in
+            captureCoordinator.onRecordingAutoFinalized = { [weak self] savedURL, stopEvent in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.persistentAutoStopBanner = stopEvent
+                    self.settingsStore.setLastAutoStopEvent(stopEvent)
                     if let savedURL {
                         _ = self.saveCuePlayer.playRecordStop(settings: self.settings)
-                        self.showToast(.warning, message)
+                        self.showToast(.warning, stopEvent.userMessage)
                         await self.reloadClips(selectingMasterURL: savedURL)
                     } else {
                         _ = self.saveCuePlayer.playBlockedOrEmptyCue(settings: self.settings)
-                        self.showToast(.warning, message)
+                        self.showToast(.warning, stopEvent.userMessage)
                         await self.reloadClips()
                     }
+                    await self.installDeferredPatchUpdateIfReady()
                 }
             }
             hotKeyManager.setHandler(for: .saveClip) { [weak self] in
@@ -410,6 +420,12 @@ final class AppViewModel: ObservableObject {
         await captureCoordinator.applyMicrophoneSettings(settings)
         await reloadClips()
         await refreshTargetsAndAutoStart()
+
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self else { return }
+            await self.checkForUpdates(userInitiated: false)
+        }
     }
 
     func openSettings(tab: SettingsTab) {
@@ -619,6 +635,8 @@ final class AppViewModel: ObservableObject {
                 audioBitrateBps: estimate.audioBitrateBps
             )
             settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
+            persistentAutoStopBanner = nil
+            settingsStore.setLastAutoStopEvent(nil)
             _ = saveCuePlayer.playRecordStart(settings: settings)
         } catch BackbufferError.noAllowedAppsSelected {
             settingsStore.setLastAuthorizedExecutableHash(captureCoordinator.permissionManager.launchExecutableHash)
@@ -662,6 +680,7 @@ final class AppViewModel: ObservableObject {
                 showToast(.info, "Recording cancelled (too short)")
                 await reloadClips()
             }
+            await installDeferredPatchUpdateIfReady()
         } catch {
             _ = saveCuePlayer.playBlockedOrEmptyCue(settings: settings)
             showToast(.error, error.localizedDescription)
@@ -697,6 +716,106 @@ final class AppViewModel: ObservableObject {
             return
         }
         _ = try? await captureCoordinator.stopRecording(reason: .appQuit)
+    }
+
+    // MARK: - Diagnostics & Software Updates
+
+    func dismissAutoStopBanner() {
+        persistentAutoStopBanner = nil
+        if launchServicesEnabled {
+            settingsStore.setLastAutoStopEvent(nil)
+        }
+    }
+
+    func revealRecordingDiagnosticsLog() {
+        let logURL = RecordingEventLog.shared.logFileURL
+        guard launchServicesEnabled else {
+            showToast(.info, "Revealed \(logURL.lastPathComponent) in Finder")
+            return
+        }
+        if !FileManager.default.fileExists(atPath: logURL.path) {
+            RecordingEventLog.shared.append(event: "diagnostics_opened", detail: "Created log file on request")
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([logURL])
+    }
+
+    func updateAutoInstallPatchUpdates(_ enabled: Bool) {
+        guard settings.autoInstallPatchUpdates != enabled else { return }
+        settings.autoInstallPatchUpdates = enabled
+        settingsStore.save(settings)
+        showToast(
+            .info,
+            enabled
+                ? "Silent bug-fix patch updates enabled (v1.3.x)"
+                : "Silent patch updates off — all updates will ask first"
+        )
+    }
+
+    func checkForUpdatesNow() async {
+        await checkForUpdates(userInitiated: true)
+    }
+
+    func checkForUpdates(userInitiated: Bool) async {
+        guard launchServicesEnabled else {
+            if userInitiated {
+                showToast(.info, "Up to date (v\(appUpdater.currentVersionString))")
+            }
+            return
+        }
+        await appUpdater.checkForUpdates(
+            settings: settings,
+            settingsStore: settingsStore,
+            permissionManager: captureCoordinator.permissionManager,
+            isRecordingOrSaving: isRecordingSessionActive || captureCoordinator.isSaving,
+            installIssue: captureCoordinator.installLocationIssue,
+            userInitiated: userInitiated
+        )
+        if userInitiated {
+            switch appUpdater.state {
+            case .upToDate(let version):
+                showToast(.success, "Backbuffer v\(version) is up to date")
+            case .available(let candidate):
+                let label = candidate.kind == .patchUpdate ? "Bug-fix update" : "Feature update"
+                showToast(.info, "\(label) \(candidate.tagName) available")
+            case .failed(let message):
+                showToast(.error, message)
+            default:
+                break
+            }
+        }
+    }
+
+    func installAvailableUpdateNow() async {
+        guard let candidate = appUpdater.state.availableCandidate else { return }
+        guard launchServicesEnabled else {
+            showToast(.info, "Installing Backbuffer \(candidate.tagName)...")
+            return
+        }
+        if isRecordingSessionActive || captureCoordinator.isSaving {
+            showToast(.warning, "Stop your active recording before updating Backbuffer.")
+            return
+        }
+        await appUpdater.installUpdate(
+            candidate,
+            settingsStore: settingsStore,
+            permissionManager: captureCoordinator.permissionManager,
+            isRecordingOrSaving: isRecordingSessionActive || captureCoordinator.isSaving,
+            installIssue: captureCoordinator.installLocationIssue
+        )
+        if case .failed(let message) = appUpdater.state {
+            showToast(.error, message)
+        }
+    }
+
+    private func installDeferredPatchUpdateIfReady() async {
+        guard launchServicesEnabled else { return }
+        await appUpdater.installDeferredPatchIfReady(
+            settings: settings,
+            settingsStore: settingsStore,
+            permissionManager: captureCoordinator.permissionManager,
+            isRecordingOrSaving: isRecordingSessionActive || captureCoordinator.isSaving,
+            installIssue: captureCoordinator.installLocationIssue
+        )
     }
 
     // MARK: - Screen Recording Permission & Install Recovery

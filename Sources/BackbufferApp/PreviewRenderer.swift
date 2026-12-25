@@ -73,15 +73,15 @@ enum PreviewRenderer {
         // 3. Settings Preview (Video & Storage)
         let settingsView = windowChromeFrame(
             title: "Backbuffer — Studio Settings",
-            subtitle: "VideoToolbox · Dual Storage · Live Estimator",
+            subtitle: "VideoToolbox · Dual Storage · Auto-Updates",
             width: 780,
-            height: 604
+            height: 734
         ) {
             SettingsWindowView(viewModel: sample.settingsVideoViewModel, isStaticPreview: true)
         }
         try renderPNG(
             view: settingsView,
-            size: CGSize(width: 780, height: 642),
+            size: CGSize(width: 780, height: 772),
             to: directoryURL.appendingPathComponent("settings_preview.png")
         )
 
@@ -259,7 +259,7 @@ enum PreviewRenderer {
 
                 Spacer()
 
-                StatusPill(text: "v1.3.0", tone: .neutral, fontSize: 10)
+                StatusPill(text: "v1.3.1", tone: .neutral, fontSize: 10)
             }
             .padding(.horizontal, 14)
             .frame(height: 38)

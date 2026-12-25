@@ -56,6 +56,10 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             modeSwitchBar
+            if let stopEvent = viewModel.persistentAutoStopBanner {
+                autoStopDiagnosticCard(stopEvent)
+            }
+            popoverUpdateBannerView
             headerSection
             primaryActionSection
             shortcutAndMicStrip
@@ -988,6 +992,110 @@ struct MenuBarPopoverView: View {
             return String(format: "%.1f GB free", Double(bytes) / 1_000_000_000.0)
         }
         return String(format: "%.0f MB free", Double(bytes) / 1_000_000.0)
+    }
+
+    private func autoStopDiagnosticCard(_ event: RecordingStopEvent) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(Theme.amber)
+                Text("Recording Stopped Automatically")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+                Button {
+                    viewModel.revealRecordingDiagnosticsLog()
+                } label: {
+                    Text("Log")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Theme.amber)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    viewModel.dismissAutoStopBanner()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(Theme.textMuted)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(verbatim: event.userMessage)
+                .font(.system(size: 10.5))
+                .foregroundColor(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .graphiteCard(background: Theme.amberSoft, cornerRadius: 7, borderColor: Theme.amber.opacity(0.38))
+    }
+
+    @ViewBuilder
+    private var popoverUpdateBannerView: some View {
+        switch viewModel.appUpdater.state {
+        case .available(let candidate):
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.emerald)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: "Update \(candidate.tagName) Available")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Theme.textPrimary)
+                    Text(candidate.kind == .patchUpdate ? "Bug-fix patch · keeps clips" : "Feature update · keeps clips")
+                        .font(.system(size: 10))
+                        .foregroundColor(Theme.textSecondary)
+                }
+                Spacer()
+                Button("Update") {
+                    Task {
+                        await viewModel.installAvailableUpdateNow()
+                    }
+                }
+                .buttonStyle(AmberCTAButtonStyle(compact: true))
+                .disabled(viewModel.areRecordingLockedSettingsDisabled)
+            }
+            .padding(8)
+            .graphiteCard(background: Theme.emeraldSoft, cornerRadius: 7, borderColor: Theme.emerald.opacity(0.38))
+
+        case .readyAfterRecording(let candidate):
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Theme.amber)
+                Text(verbatim: "Patch \(candidate.tagName) installs after recording")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .graphiteCard(background: Theme.amberSoft, cornerRadius: 7, borderColor: Theme.amber.opacity(0.35))
+
+        case .downloading(let version), .installing(let version):
+            let isInstalling: Bool = {
+                if case .installing = viewModel.appUpdater.state { return true }
+                return false
+            }()
+            HStack(spacing: 7) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Theme.amber)
+                Text(verbatim: isInstalling ? "Installing \(version) & relaunching..." : "Downloading Backbuffer \(version)...")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .graphiteCard(background: Theme.amberSoft, cornerRadius: 7, borderColor: Theme.amber.opacity(0.35))
+
+        case .idle, .checking, .upToDate, .failed:
+            EmptyView()
+        }
     }
 }
 

@@ -286,6 +286,7 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
     public var captureMode: CaptureMode
     public var toggleRecordHotKey: HotKeyShortcut?
     public var recordHotKeyBehavior: RecordHotKeyBehavior
+    public var autoInstallPatchUpdates: Bool
 
     public static var defaultOutputRootPath: String {
         FileManager.default.homeDirectoryForCurrentUser
@@ -323,7 +324,8 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         customSaveSoundOriginalName: String? = nil,
         captureMode: CaptureMode = .replay,
         toggleRecordHotKey: HotKeyShortcut? = .defaultToggleRecord,
-        recordHotKeyBehavior: RecordHotKeyBehavior = .strictModeSeparation
+        recordHotKeyBehavior: RecordHotKeyBehavior = .strictModeSeparation,
+        autoInstallPatchUpdates: Bool = true
     ) {
         self.fps = fps
         self.resolutionCap = resolutionCap
@@ -350,6 +352,7 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         self.captureMode = captureMode
         self.toggleRecordHotKey = toggleRecordHotKey
         self.recordHotKeyBehavior = recordHotKeyBehavior
+        self.autoInstallPatchUpdates = autoInstallPatchUpdates
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -378,6 +381,7 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         case captureMode
         case toggleRecordHotKey
         case recordHotKeyBehavior
+        case autoInstallPatchUpdates
     }
 
     public init(from decoder: Decoder) throws {
@@ -413,6 +417,7 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
             self.toggleRecordHotKey = defaults.toggleRecordHotKey
         }
         self.recordHotKeyBehavior = try container.decodeIfPresent(RecordHotKeyBehavior.self, forKey: .recordHotKeyBehavior) ?? defaults.recordHotKeyBehavior
+        self.autoInstallPatchUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoInstallPatchUpdates) ?? defaults.autoInstallPatchUpdates
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -443,6 +448,7 @@ public struct CaptureSettings: Codable, Equatable, Hashable, Sendable {
         // Explicitly encode null when cleared so reload distinguishes "explicitly cleared" from missing v1.2.x key.
         try container.encode(toggleRecordHotKey, forKey: .toggleRecordHotKey)
         try container.encode(recordHotKeyBehavior, forKey: .recordHotKeyBehavior)
+        try container.encode(autoInstallPatchUpdates, forKey: .autoInstallPatchUpdates)
     }
 
     public var activeSaveSoundLabel: String {

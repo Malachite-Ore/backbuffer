@@ -55,6 +55,12 @@ struct LibraryTrimmerWindowView: View {
                 privacyLockBanner(allowedCount: allowedCount)
             }
 
+            if let stopEvent = viewModel.persistentAutoStopBanner {
+                autoStopDiagnosticBanner(stopEvent)
+            }
+
+            libraryUpdateBanner
+
             Group {
                 switch displayMode {
                 case .hub:
@@ -830,6 +836,144 @@ struct LibraryTrimmerWindowView: View {
                 .frame(height: 1),
             alignment: .bottom
         )
+    }
+
+    private func autoStopDiagnosticBanner(_ event: RecordingStopEvent) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Theme.amber)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Last Recording Stopped Automatically")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Text(verbatim: event.userMessage)
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer()
+
+            Button("Open Log") {
+                viewModel.revealRecordingDiagnosticsLog()
+            }
+            .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+
+            Button("Dismiss") {
+                viewModel.dismissAutoStopBanner()
+            }
+            .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Theme.amberSoft)
+        .overlay(
+            Rectangle()
+                .fill(Theme.amber.opacity(0.35))
+                .frame(height: 1),
+            alignment: .bottom
+        )
+    }
+
+    @ViewBuilder
+    private var libraryUpdateBanner: some View {
+        switch viewModel.appUpdater.state {
+        case .available(let candidate):
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.emerald)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: candidate.kind == .patchUpdate
+                         ? "Bug-Fix Update Available · Backbuffer \(candidate.tagName)"
+                         : "New Feature Update Available · Backbuffer \(candidate.tagName)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Theme.textPrimary)
+                    Text("Updates Backbuffer.app in /Applications and relaunches cleanly — all recordings, clips, and settings are preserved.")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Button {
+                    Task {
+                        await viewModel.installAvailableUpdateNow()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Update & Relaunch")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                }
+                .buttonStyle(AmberCTAButtonStyle(compact: true))
+                .disabled(viewModel.areRecordingLockedSettingsDisabled)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Theme.emeraldSoft)
+            .overlay(
+                Rectangle()
+                    .fill(Theme.emerald.opacity(0.35))
+                    .frame(height: 1),
+                alignment: .bottom
+            )
+
+        case .readyAfterRecording(let candidate):
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.amber)
+                Text(verbatim: "Bug-fix patch \(candidate.tagName) is ready and will install automatically once your active recording stops.")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Theme.amberSoft)
+            .overlay(
+                Rectangle()
+                    .fill(Theme.amber.opacity(0.35))
+                    .frame(height: 1),
+                alignment: .bottom
+            )
+
+        case .downloading(let version), .installing(let version):
+            let isInstalling: Bool = {
+                if case .installing = viewModel.appUpdater.state { return true }
+                return false
+            }()
+            HStack(spacing: 10) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.amber)
+                Text(verbatim: isInstalling
+                     ? "Installing Backbuffer \(version) to /Applications & relaunching..."
+                     : "Downloading Backbuffer \(version)...")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Theme.amberSoft)
+            .overlay(
+                Rectangle()
+                    .fill(Theme.amber.opacity(0.35))
+                    .frame(height: 1),
+                alignment: .bottom
+            )
+
+        case .idle, .checking, .upToDate, .failed:
+            EmptyView()
+        }
     }
 
     private func targetSelectorPill(title: String, systemImage: String, isLocked: Bool = false) -> some View {

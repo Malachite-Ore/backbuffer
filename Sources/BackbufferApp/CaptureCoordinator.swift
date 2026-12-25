@@ -2,6 +2,7 @@ import AppKit
 import BackbufferCore
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import OSLog
 @preconcurrency import ScreenCaptureKit
@@ -282,10 +283,13 @@ private final class StreamPipelineRelay: NSObject, SCStreamOutput, SCStreamDeleg
 private final class CoordinatorTaskBag: @unchecked Sendable {
     var statsTask: Task<Void, Never>?
     var privacyRefreshTask: Task<Void, Never>?
+    var privacyRecheckTask: Task<Void, Never>?
     var recoveryTask: Task<Void, Never>?
     var launchObserver: AnyObject?
     var terminateObserver: AnyObject?
     var wakeObserver: AnyObject?
+    var screensDidSleepObserver: AnyObject?
+    var screensDidWakeObserver: AnyObject?
     var screenParamsObserver: AnyObject?
     weak var workspaceNotificationCenter: NotificationCenter?
     weak var defaultNotificationCenter: NotificationCenter?
@@ -293,6 +297,7 @@ private final class CoordinatorTaskBag: @unchecked Sendable {
     deinit {
         statsTask?.cancel()
         privacyRefreshTask?.cancel()
+        privacyRecheckTask?.cancel()
         recoveryTask?.cancel()
         if let center = workspaceNotificationCenter {
             if let launchObserver {
@@ -303,6 +308,12 @@ private final class CoordinatorTaskBag: @unchecked Sendable {
             }
             if let wakeObserver {
                 center.removeObserver(wakeObserver)
+            }
+            if let screensDidSleepObserver {
+                center.removeObserver(screensDidSleepObserver)
+            }
+            if let screensDidWakeObserver {
+                center.removeObserver(screensDidWakeObserver)
             }
         }
         if let center = defaultNotificationCenter, let screenParamsObserver {
@@ -330,7 +341,7 @@ final class CaptureCoordinator: ObservableObject {
     @Published private(set) var bundleReplacedOnDisk: Bool = false
     @Published private(set) var didPerformStaleTCCAutoReset: Bool = false
 
-    var onRecordingAutoFinalized: ((URL?, String) -> Void)?
+    var onRecordingAutoFinalized: ((URL?, RecordingStopEvent) -> Void)?
 
     var hasSavableBuffer: Bool {
         relay?.replayRingBuffer != nil
@@ -358,9 +369,17 @@ final class CaptureCoordinator: ObservableObject {
     private var lastDiskCheckUptime: TimeInterval = 0
     private var activeFinalizationTask: Task<URL?, Error>?
     private var wasUserPausedBeforeReconnect: Bool = false
+    private var lastAppliedPrivacyFilterSignature: PrivacyFilterSignature?
+    private var privacyLossTracker = RecordingPrivacyLossTracker(requiredConsecutiveMisses: 2)
+    private var lowDiskGuardTracker = LowDiskGuardTracker(
+        minimumFreeBytes: ClipLibraryStore.minimumRecordingFreeSpaceBytes,
+        requiredConsecutiveLowReadings: 2
+    )
+    private var isDisplaySleeping: Bool = false
+    private var pausedForDisplaySleep: Bool = false
 
     private enum PrivacyFilterResolution {
-        case ready(filter: SCContentFilter, summary: String)
+        case ready(filter: SCContentFilter, summary: String, signature: PrivacyFilterSignature)
         case awaiting(allowedCount: Int, summary: String)
     }
 
@@ -486,10 +505,12 @@ final class CaptureCoordinator: ObservableObject {
 
         let filter: SCContentFilter
         let summary: String
+        let filterSignature: PrivacyFilterSignature
         switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
-        case .ready(let resolvedFilter, let resolvedSummary):
+        case .ready(let resolvedFilter, let resolvedSummary, let resolvedSignature):
             filter = resolvedFilter
             summary = resolvedSummary
+            filterSignature = resolvedSignature
         case .awaiting(let allowedCount, let awaitingSummary):
             activeTarget = target
             activePixelDimensions = nil
@@ -586,6 +607,8 @@ final class CaptureCoordinator: ObservableObject {
         self.activeRecordingURL = nil
         self.didPerformStaleTCCAutoReset = false
         self.activeCaptureSummary = summary
+        self.lastAppliedPrivacyFilterSignature = filterSignature
+        self.pausedForDisplaySleep = false
         self.state = .buffering(secondsBuffered: 0, estimatedRAMBytes: 0)
 
         startStatsPolling()
@@ -679,10 +702,12 @@ final class CaptureCoordinator: ObservableObject {
         // Privacy Lock Option 1: Explicit Start only — stay in .recordIdle and NEVER auto-arm.
         let filter: SCContentFilter
         let summary: String
+        let filterSignature: PrivacyFilterSignature
         switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
-        case .ready(let resolvedFilter, let resolvedSummary):
+        case .ready(let resolvedFilter, let resolvedSummary, let resolvedSignature):
             filter = resolvedFilter
             summary = resolvedSummary
+            filterSignature = resolvedSignature
         case .awaiting(_, let awaitingSummary):
             activeTarget = target
             activePixelDimensions = nil
@@ -798,8 +823,17 @@ final class CaptureCoordinator: ObservableObject {
         self.activeRecordingURL = outputURL
         self.didPerformStaleTCCAutoReset = false
         self.activeCaptureSummary = summary
+        self.lastAppliedPrivacyFilterSignature = filterSignature
+        self.privacyLossTracker.reset()
+        self.lowDiskGuardTracker.reset()
         self.lastDiskCheckUptime = ProcessInfo.processInfo.systemUptime
         self.state = .recording(elapsedSeconds: 0, fileBytes: 0)
+
+        RecordingEventLog.shared.append(
+            event: "recording_start",
+            detail: "target=\(target.title) dims=\(dims.width)x\(dims.height) fps=\(settings.fps.rawValue) codec=\(settings.codec.rawValue) privacy=\(settings.privacyMode.rawValue) allowedCount=\(settings.allowedAppBundleIDs.count) mic=\(settings.recordMicrophone)",
+            filename: outputURL.lastPathComponent
+        )
 
         startStatsPolling()
         audioRouteMonitor.start { [weak self] route in
@@ -858,6 +892,11 @@ final class CaptureCoordinator: ObservableObject {
             self.taskBag.statsTask = nil
             self.taskBag.privacyRefreshTask?.cancel()
             self.taskBag.privacyRefreshTask = nil
+            self.taskBag.privacyRecheckTask?.cancel()
+            self.taskBag.privacyRecheckTask = nil
+            self.privacyLossTracker.reset()
+            self.lowDiskGuardTracker.reset()
+            self.lastAppliedPrivacyFilterSignature = nil
 
             let oldStream = self.stream
             self.stream = nil
@@ -888,16 +927,35 @@ final class CaptureCoordinator: ObservableObject {
                 self.refreshAvailableDiskSpace(for: self.currentSettings)
 
                 let savedURL: URL?
+                let durationSec: Double
+                let fileBytes: Int64
                 switch result {
-                case .saved(let url, _, _):
+                case .saved(let url, let duration, let bytes):
                     self.lastSavedURL = url
                     savedURL = url
+                    durationSec = duration
+                    fileBytes = bytes
                 case .cancelledEmpty:
                     savedURL = nil
+                    durationSec = 0
+                    fileBytes = 0
                 }
 
-                if let autoMessage = Self.autoFinalizedMessage(for: reason, savedURL: savedURL, finishError: nil) {
-                    self.onRecordingAutoFinalized?(savedURL, autoMessage)
+                let stopEvent = Self.recordingStopEvent(for: reason, savedURL: savedURL, finishError: nil)
+                let logDetail = "reason=\(stopEvent.reasonCode) duration=\(String(format: "%.1fs", durationSec)) bytes=\(fileBytes) msg=\(stopEvent.userMessage)"
+                if stopEvent.wasAutomatic {
+                    Self.audioLogger.warning("Recording auto-stopped: \(logDetail, privacy: .public)")
+                } else {
+                    Self.audioLogger.info("Recording stopped: \(logDetail, privacy: .public)")
+                }
+                RecordingEventLog.shared.append(
+                    event: stopEvent.wasAutomatic ? "recording_auto_stop" : "recording_stop",
+                    detail: logDetail,
+                    filename: savedURL?.lastPathComponent
+                )
+
+                if stopEvent.wasAutomatic {
+                    self.onRecordingAutoFinalized?(savedURL, stopEvent)
                 }
                 return savedURL
             } catch {
@@ -908,8 +966,16 @@ final class CaptureCoordinator: ObservableObject {
                 self.activeCaptureSummary = (self.currentSettings?.captureMode == .record) ? "Ready to record" : ""
                 self.refreshAvailableDiskSpace(for: self.currentSettings)
 
-                if let autoMessage = Self.autoFinalizedMessage(for: reason, savedURL: nil, finishError: error) {
-                    self.onRecordingAutoFinalized?(nil, autoMessage)
+                let stopEvent = Self.recordingStopEvent(for: reason, savedURL: nil, finishError: error)
+                let logDetail = "reason=\(stopEvent.reasonCode) error=\(error.localizedDescription)"
+                Self.audioLogger.error("Recording stop failed: \(logDetail, privacy: .public)")
+                RecordingEventLog.shared.append(
+                    event: "recording_stop_error",
+                    detail: logDetail
+                )
+
+                if stopEvent.wasAutomatic {
+                    self.onRecordingAutoFinalized?(nil, stopEvent)
                 }
                 throw error
             }
@@ -1093,6 +1159,12 @@ final class CaptureCoordinator: ObservableObject {
         taskBag.recoveryTask = nil
         taskBag.statsTask?.cancel()
         taskBag.statsTask = nil
+        taskBag.privacyRecheckTask?.cancel()
+        taskBag.privacyRecheckTask = nil
+        privacyLossTracker.reset()
+        lowDiskGuardTracker.reset()
+        lastAppliedPrivacyFilterSignature = nil
+        pausedForDisplaySleep = false
         if clearLastTarget {
             taskBag.privacyRefreshTask?.cancel()
             taskBag.privacyRefreshTask = nil
@@ -1160,7 +1232,28 @@ final class CaptureCoordinator: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.isDisplaySleeping = false
                 await self?.recoverAfterSystemWakeOrDisplayChange()
+            }
+        } as AnyObject?
+
+        taskBag.screensDidSleepObserver = center.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.handleScreensDidSleep()
+            }
+        } as AnyObject?
+
+        taskBag.screensDidWakeObserver = center.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.handleScreensDidWake()
             }
         } as AnyObject?
 
@@ -1177,7 +1270,56 @@ final class CaptureCoordinator: ObservableObject {
         } as AnyObject?
     }
 
+    private func handleScreensDidSleep() async {
+        isDisplaySleeping = true
+
+        // In Replay mode, cleanly pause capture while the screen sleeps so macOS does not
+        // repeatedly fire SCStreamError -3821 every 5 minutes against an asleep display.
+        guard currentSettings?.captureMode != .record,
+              relay?.recordingWriter == nil,
+              let existingRelay = relay,
+              !isPaused else {
+            return
+        }
+
+        pausedForDisplaySleep = true
+        taskBag.recoveryTask?.cancel()
+        taskBag.recoveryTask = nil
+        existingRelay.setActiveStream(nil)
+        existingRelay.setPaused(true)
+        isPaused = true
+        if let activeStream = stream {
+            stream = nil
+            try? await activeStream.stopCapture()
+        }
+        state = .paused
+        syncMicrophonePreviewStateWhenInactive()
+        Self.audioLogger.info("Display went to sleep — paused Replay SCStream cleanly until wake.")
+    }
+
+    private func handleScreensDidWake() async {
+        isDisplaySleeping = false
+        if pausedForDisplaySleep {
+            pausedForDisplaySleep = false
+            guard currentSettings?.captureMode != .record,
+                  let target = activeTarget ?? lastRequestedTarget,
+                  let settings = currentSettings else {
+                return
+            }
+            if let existingRelay = relay, existingRelay.replayRingBuffer != nil, stream == nil {
+                Self.audioLogger.info("Display woke up — reconnecting paused Replay SCStream.")
+                isPaused = false
+                beginAutoReconnect(using: existingRelay, reason: "Display woke from sleep")
+            } else {
+                try? await startCapture(target: target, settings: settings)
+            }
+            return
+        }
+        await recoverAfterSystemWakeOrDisplayChange()
+    }
+
     private func recoverAfterSystemWakeOrDisplayChange() async {
+        guard !isDisplaySleeping else { return }
         guard let target = activeTarget ?? lastRequestedTarget,
               let settings = currentSettings else {
             return
@@ -1251,17 +1393,46 @@ final class CaptureCoordinator: ObservableObject {
             }
 
             switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
-            case .ready(let filter, let summary):
+            case .ready(let filter, let summary, let signature):
+                privacyLossTracker.recordAllowedPresent()
+                taskBag.privacyRecheckTask?.cancel()
+                taskBag.privacyRecheckTask = nil
                 activeCaptureSummary = summary
+                guard RecordingPrivacyPolicy.shouldTriggerPrivacyFilterUpdate(
+                    previous: lastAppliedPrivacyFilterSignature,
+                    current: signature
+                ) else {
+                    return
+                }
                 do {
                     try await activeStream.updateContentFilter(filter)
+                    lastAppliedPrivacyFilterSignature = signature
                 } catch {
                     // Never fall back to Replay startCapture while recording.
                     Self.audioLogger.warning("Failed to update active recording privacy filter: \(error.localizedDescription, privacy: .public)")
                 }
 
             case .awaiting(_, let summary):
+                let confirmedLoss = privacyLossTracker.recordAllowedMissing()
+                if !confirmedLoss {
+                    Self.audioLogger.warning(
+                        "Transient Privacy Lock miss during recording (\(self.privacyLossTracker.consecutiveMisses, privacy: .public)/\(self.privacyLossTracker.requiredConsecutiveMisses, privacy: .public)): \(summary, privacy: .public). Rechecking in 1.0s before stopping."
+                    )
+                    RecordingEventLog.shared.append(
+                        event: "privacy_lock_transient_miss",
+                        detail: "miss=\(privacyLossTracker.consecutiveMisses)/\(privacyLossTracker.requiredConsecutiveMisses) summary=\(summary)"
+                    )
+                    taskBag.privacyRecheckTask?.cancel()
+                    taskBag.privacyRecheckTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        guard !Task.isCancelled, let self else { return }
+                        await self.refreshActivePrivacyFilter()
+                    }
+                    return
+                }
+
                 activeCaptureSummary = summary
+                Self.audioLogger.warning("Confirmed Privacy Lock loss during active recording (\(summary, privacy: .public)) — finalizing MP4 cleanly.")
                 _ = try? await stopRecording(reason: .privacyLockClosed)
             }
             return
@@ -1285,11 +1456,18 @@ final class CaptureCoordinator: ObservableObject {
         }
 
         switch resolvePrivacyFilter(for: target, settings: settings, shareable: shareable) {
-        case .ready(let filter, let summary):
+        case .ready(let filter, let summary, let signature):
             activeCaptureSummary = summary
             if let activeStream = stream {
+                guard RecordingPrivacyPolicy.shouldTriggerPrivacyFilterUpdate(
+                    previous: lastAppliedPrivacyFilterSignature,
+                    current: signature
+                ) else {
+                    return
+                }
                 do {
                     try await activeStream.updateContentFilter(filter)
+                    lastAppliedPrivacyFilterSignature = signature
                 } catch {
                     if let refreshedTarget = resolveLiveTarget(target, in: shareable) {
                         try? await startCapture(target: refreshedTarget, settings: settings)
@@ -1348,16 +1526,21 @@ final class CaptureCoordinator: ObservableObject {
             return true
         }
 
+        let selfWindowIDs = Set(selfWindows.map(\.windowID))
+
         switch target {
         case .window(let window):
             let liveWindow = shareable.windows.first(where: { $0.windowID == window.windowID }) ?? window
             let ownerApp = liveWindow.owningApplication
             let runningOwner = ownerApp.flatMap { NSRunningApplication(processIdentifier: $0.processID) }
+            let resolvedExePath = runningOwner?.executableURL?.path ?? ownerApp.flatMap { Self.executablePath(for: $0.processID) }
+            let resolvedExeName = runningOwner?.executableURL?.lastPathComponent
+                ?? resolvedExePath.map { URL(fileURLWithPath: $0).lastPathComponent }
             guard settings.isApplicationAllowed(
                 bundleIdentifier: ownerApp?.bundleIdentifier,
                 applicationName: runningOwner?.localizedName ?? ownerApp?.applicationName,
-                executableName: runningOwner?.executableURL?.lastPathComponent,
-                executablePath: runningOwner?.executableURL?.path
+                executableName: resolvedExeName,
+                executablePath: resolvedExePath
             ) else {
                 let allowedCount = settings.allowedAppBundleIDs.count
                 let summary: String
@@ -1376,7 +1559,13 @@ final class CaptureCoordinator: ObservableObject {
             let summary = settings.privacyMode == .strictAllowlist
                 ? "Privacy Lock · Capturing \(appName)"
                 : "Capturing \(appName)"
-            return .ready(filter: filter, summary: summary)
+            let signature = PrivacyFilterSignature(
+                targetID: target.id,
+                privacyMode: settings.privacyMode,
+                matchedPIDs: ownerApp.map { Set([$0.processID]) } ?? [],
+                selfWindowIDs: selfWindowIDs
+            )
+            return .ready(filter: filter, summary: summary, signature: signature)
 
         case .display(let display):
             let liveDisplay = shareable.displays.first(where: { $0.displayID == display.displayID }) ?? display
@@ -1405,7 +1594,13 @@ final class CaptureCoordinator: ObservableObject {
                 } else {
                     summary = "Privacy Lock · Capturing \(includedApps.count) allowed apps"
                 }
-                return .ready(filter: filter, summary: summary)
+                let signature = PrivacyFilterSignature(
+                    targetID: target.id,
+                    privacyMode: settings.privacyMode,
+                    matchedPIDs: Set(includedApps.map(\.processID)),
+                    selfWindowIDs: selfWindowIDs
+                )
+                return .ready(filter: filter, summary: summary, signature: signature)
 
             case .allowAllExceptBlocked:
                 let excludedApps = externalApps.filter {
@@ -1422,7 +1617,13 @@ final class CaptureCoordinator: ObservableObject {
                 } else {
                     summary = "Capturing \(target.title) · \(excludedApps.count) hidden"
                 }
-                return .ready(filter: filter, summary: summary)
+                let signature = PrivacyFilterSignature(
+                    targetID: target.id,
+                    privacyMode: settings.privacyMode,
+                    matchedPIDs: Set(excludedApps.map(\.processID)),
+                    selfWindowIDs: selfWindowIDs
+                )
+                return .ready(filter: filter, summary: summary, signature: signature)
             }
         }
     }
@@ -1458,9 +1659,9 @@ final class CaptureCoordinator: ObservableObject {
                     if (uptime - self.lastDiskCheckUptime) >= Self.diskSpacePollIntervalSeconds {
                         self.lastDiskCheckUptime = uptime
                         self.refreshAvailableDiskSpace(for: self.currentSettings)
-                        if let freeBytes = self.availableDiskBytes,
-                           freeBytes < ClipLibraryStore.minimumRecordingFreeSpaceBytes {
-                            Self.audioLogger.warning("Low disk space during recording (\(freeBytes, privacy: .public) bytes free). Auto-stopping cleanly.")
+                        if self.lowDiskGuardTracker.recordSample(availableBytes: self.availableDiskBytes) {
+                            let freeBytes = self.availableDiskBytes ?? 0
+                            Self.audioLogger.warning("Confirmed low disk space during recording (\(freeBytes, privacy: .public) bytes free). Auto-stopping cleanly.")
                             Task { @MainActor [weak self] in
                                 _ = try? await self?.stopRecording(reason: .lowDiskSpace)
                             }
@@ -1513,7 +1714,10 @@ final class CaptureCoordinator: ObservableObject {
                 activeCaptureSummary = ""
 
             case .userStoppedKeepBuffer:
-                _ = try? await stopRecording(reason: .streamInterrupted("Stopped by macOS"))
+                Self.audioLogger.warning(
+                    "SCStream stopped with userStopped (-3817) during active recording: \(error.localizedDescription, privacy: .public). Finalizing MP4 cleanly."
+                )
+                _ = try? await stopRecording(reason: .streamInterrupted("Stopped by macOS (-3817)"))
 
             case .autoReconnect:
                 Self.audioLogger.warning(
@@ -1580,6 +1784,14 @@ final class CaptureCoordinator: ObservableObject {
                 state = .error("Capture target closed or interrupted: \(error.localizedDescription)")
                 return
             }
+            if isDisplaySleeping {
+                Self.audioLogger.info("SCStream stopped while display is sleeping — deferring Replay reconnect until wake.")
+                pausedForDisplaySleep = true
+                existingRelay.encoder.setKeepalivePaused(true)
+                isPaused = true
+                state = .paused
+                return
+            }
             Self.audioLogger.warning(
                 "SCStream stopped by system (\(nsError.domain) \(nsError.code)): \(error.localizedDescription, privacy: .public). Preserving ring buffer and auto-reconnecting."
             )
@@ -1643,6 +1855,9 @@ final class CaptureCoordinator: ObservableObject {
 
                 guard let liveTarget = self.resolveLiveTarget(target, in: shareable) else {
                     if isRecording {
+                        if attempt < maxAttempts {
+                            continue
+                        }
                         _ = try? await self.stopRecording(reason: .streamInterrupted("Capture target window closed"))
                         return
                     }
@@ -1655,13 +1870,18 @@ final class CaptureCoordinator: ObservableObject {
 
                 let filter: SCContentFilter
                 let summary: String
+                let filterSignature: PrivacyFilterSignature
                 switch self.resolvePrivacyFilter(for: liveTarget, settings: settings, shareable: shareable) {
-                case .ready(let resolvedFilter, let resolvedSummary):
+                case .ready(let resolvedFilter, let resolvedSummary, let resolvedSignature):
                     filter = resolvedFilter
                     summary = resolvedSummary
+                    filterSignature = resolvedSignature
                 case .awaiting(let allowedCount, let awaitingSummary):
                     self.activeCaptureSummary = awaitingSummary
                     if isRecording {
+                        if attempt < maxAttempts {
+                            continue
+                        }
                         _ = try? await self.stopRecording(reason: .privacyLockClosed)
                         return
                     }
@@ -1679,23 +1899,27 @@ final class CaptureCoordinator: ObservableObject {
                     cap: settings.resolutionCap
                 )
 
-                if let activeDims = self.activePixelDimensions,
-                   (activeDims.width != newDims.width || activeDims.height != newDims.height) {
-                    if isRecording {
-                        // Video dimensions changed mid-recording; cleanly finalize & save MP4 accumulated so far.
-                        _ = try? await self.stopRecording(reason: .streamInterrupted("Display resolution changed"))
-                        return
+                let streamDims: (width: Int, height: Int)
+                if isRecording {
+                    // Keep the active recording's encoder/AVAssetWriter pixel dimensions pinned across
+                    // reconnects — ScreenCaptureKit scales the target automatically into streamDims so
+                    // pointPixelScale or window-resize jitter never aborts a take.
+                    streamDims = self.activePixelDimensions ?? newDims
+                } else {
+                    if let activeDims = self.activePixelDimensions,
+                       (activeDims.width != newDims.width || activeDims.height != newDims.height) {
+                        // Display resolution changed mid-game: rebuild encoder cleanly for new dimensions.
+                        do {
+                            try await self.startCapture(target: liveTarget, settings: settings)
+                            return
+                        } catch {
+                            continue
+                        }
                     }
-                    // Display resolution changed mid-game: rebuild encoder cleanly for new dimensions.
-                    do {
-                        try await self.startCapture(target: liveTarget, settings: settings)
-                        return
-                    } catch {
-                        continue
-                    }
+                    streamDims = newDims
                 }
 
-                let config = Self.makeStreamConfiguration(dimensions: newDims, fps: settings.fps)
+                let config = Self.makeStreamConfiguration(dimensions: streamDims, fps: settings.fps)
                 let newStream = SCStream(filter: filter, configuration: config, delegate: existingRelay)
                 existingRelay.setActiveStream(newStream)
 
@@ -1725,8 +1949,10 @@ final class CaptureCoordinator: ObservableObject {
 
                 self.stream = newStream
                 self.activeTarget = liveTarget
-                self.activePixelDimensions = newDims
+                self.activePixelDimensions = streamDims
                 self.activeCaptureSummary = summary
+                self.lastAppliedPrivacyFilterSignature = filterSignature
+                self.privacyLossTracker.recordAllowedPresent()
 
                 if let writer = existingRelay.recordingWriter {
                     let nowHost = CMClockGetTime(CMClockGetHostTimeClock())
@@ -1823,14 +2049,17 @@ final class CaptureCoordinator: ObservableObject {
         let liveTarget = resolveLiveTarget(target, in: shareable) ?? target
         let filter: SCContentFilter
         let summary: String
+        let filterSignature: PrivacyFilterSignature
         switch resolvePrivacyFilter(for: liveTarget, settings: settings, shareable: shareable) {
-        case .ready(let resolvedFilter, let resolvedSummary):
+        case .ready(let resolvedFilter, let resolvedSummary, let resolvedSignature):
             filter = resolvedFilter
             summary = resolvedSummary
+            filterSignature = resolvedSignature
         case .awaiting(let allowedCount, let awaitingSummary):
             activeCaptureSummary = awaitingSummary
             if existingRelay.recordingWriter != nil {
-                _ = try? await stopRecording(reason: .privacyLockClosed)
+                Self.audioLogger.warning("Privacy Lock awaiting during audio route change — deferring to debounced privacy check instead of immediate stop.")
+                schedulePrivacyRefresh(followUpRetry: false)
                 return
             }
             await tearDownActivePipeline(clearLastTarget: false, preserveAwaitingState: true)
@@ -1892,6 +2121,7 @@ final class CaptureCoordinator: ObservableObject {
         self.stream = newStream
         self.activeTarget = liveTarget
         self.activeCaptureSummary = summary
+        self.lastAppliedPrivacyFilterSignature = filterSignature
         if existingRelay.recordingWriter != nil {
             existingRelay.encoder.requestImmediateKeyframe()
         }
@@ -1902,29 +2132,68 @@ final class CaptureCoordinator: ObservableObject {
         )
     }
 
-    private static func autoFinalizedMessage(
+    private static func recordingStopEvent(
         for reason: RecordingStopReason,
         savedURL: URL?,
         finishError: Error?
-    ) -> String? {
+    ) -> RecordingStopEvent {
+        let filename = savedURL?.lastPathComponent
         switch reason {
-        case .userRequested, .modeSwitch, .appQuit:
-            return nil
+        case .userRequested:
+            return RecordingStopEvent(
+                reasonCode: "user_requested",
+                userMessage: savedURL != nil ? "Recording stopped by user" : "Recording cancelled (too short)",
+                savedFilename: filename,
+                wasAutomatic: false
+            )
+        case .modeSwitch:
+            return RecordingStopEvent(
+                reasonCode: "mode_switch",
+                userMessage: "Recording saved before switching to Replay mode",
+                savedFilename: filename,
+                wasAutomatic: false
+            )
+        case .appQuit:
+            return RecordingStopEvent(
+                reasonCode: "app_quit",
+                userMessage: "Recording finalized on app quit",
+                savedFilename: filename,
+                wasAutomatic: false
+            )
         case .lowDiskSpace:
-            return "Recording auto-stopped — less than 500 MB disk space remaining"
+            return RecordingStopEvent(
+                reasonCode: "low_disk_space",
+                userMessage: "Recording auto-stopped — less than 500 MB disk space remaining",
+                savedFilename: filename,
+                wasAutomatic: true
+            )
         case .privacyLockClosed:
-            return savedURL != nil
-                ? "Recording saved — allowed app closed"
-                : "Recording stopped — allowed app closed"
+            return RecordingStopEvent(
+                reasonCode: "privacy_lock_closed",
+                userMessage: savedURL != nil
+                    ? "Recording auto-stopped & saved — no Allowed App stayed open (Privacy Lock)"
+                    : "Recording stopped — no Allowed App stayed open (Privacy Lock)",
+                savedFilename: filename,
+                wasAutomatic: true
+            )
         case .streamInterrupted(let detail):
-            return savedURL != nil
-                ? "Recording saved — capture interrupted (\(detail))"
-                : "Recording stopped — capture interrupted (\(detail))"
+            return RecordingStopEvent(
+                reasonCode: "stream_interrupted",
+                userMessage: savedURL != nil
+                    ? "Recording auto-stopped & saved — capture interrupted (\(detail))"
+                    : "Recording stopped — capture interrupted (\(detail))",
+                savedFilename: filename,
+                wasAutomatic: true
+            )
         case .fatalWriteError(let detail):
-            if let finishError {
-                return "Recording stopped due to write error: \(finishError.localizedDescription)"
-            }
-            return "Recording stopped due to write error: \(detail)"
+            let msg = finishError.map { "Recording auto-stopped due to write error: \($0.localizedDescription)" }
+                ?? "Recording auto-stopped due to write error: \(detail)"
+            return RecordingStopEvent(
+                reasonCode: "fatal_write_error",
+                userMessage: msg,
+                savedFilename: filename,
+                wasAutomatic: true
+            )
         }
     }
 
@@ -2001,12 +2270,25 @@ final class CaptureCoordinator: ObservableObject {
         settings: CaptureSettings
     ) -> Bool {
         let runningApp = NSRunningApplication(processIdentifier: app.processID)
+        let resolvedExePath = runningApp?.executableURL?.path ?? executablePath(for: app.processID)
+        let resolvedExeName = runningApp?.executableURL?.lastPathComponent
+            ?? resolvedExePath.map { URL(fileURLWithPath: $0).lastPathComponent }
         return settings.isApplicationAllowed(
             bundleIdentifier: app.bundleIdentifier,
             applicationName: runningApp?.localizedName ?? app.applicationName,
-            executableName: runningApp?.executableURL?.lastPathComponent,
-            executablePath: runningApp?.executableURL?.path
+            executableName: resolvedExeName,
+            executablePath: resolvedExePath
         )
+    }
+
+    private static func executablePath(for pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        return buffer.withUnsafeMutableBufferPointer { ptr -> String? in
+            guard let baseAddress = ptr.baseAddress else { return nil }
+            let bytes = proc_pidpath(pid, baseAddress, UInt32(ptr.count))
+            guard bytes > 0 else { return nil }
+            return String(cString: baseAddress)
+        }
     }
 
     private static func isPermissionError(_ error: Error) -> Bool {

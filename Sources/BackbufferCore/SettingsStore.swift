@@ -24,6 +24,14 @@ public final class SettingsStore: @unchecked Sendable {
         "\(storageKey).lastAutoResetExecHash"
     }
 
+    private var lastAttemptedAutoUpdateVersionKey: String {
+        "\(storageKey).lastAttemptedAutoUpdateVersion"
+    }
+
+    private var lastAutoStopEventKey: String {
+        "\(storageKey).lastAutoStopEvent"
+    }
+
     public var hasPersistedSettings: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -59,6 +67,41 @@ public final class SettingsStore: @unchecked Sendable {
             userDefaults.set(hash, forKey: lastAutoResetExecutableHashKey)
         } else {
             userDefaults.removeObject(forKey: lastAutoResetExecutableHashKey)
+        }
+    }
+
+    public func lastAttemptedAutoUpdateVersion() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return userDefaults.string(forKey: lastAttemptedAutoUpdateVersionKey)
+    }
+
+    public func setLastAttemptedAutoUpdateVersion(_ version: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let version, !version.isEmpty {
+            userDefaults.set(version, forKey: lastAttemptedAutoUpdateVersionKey)
+        } else {
+            userDefaults.removeObject(forKey: lastAttemptedAutoUpdateVersionKey)
+        }
+    }
+
+    public func lastAutoStopEvent() -> RecordingStopEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = userDefaults.data(forKey: lastAutoStopEventKey) else {
+            return nil
+        }
+        return try? decoder.decode(RecordingStopEvent.self, from: data)
+    }
+
+    public func setLastAutoStopEvent(_ event: RecordingStopEvent?) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let event, let data = try? encoder.encode(event) {
+            userDefaults.set(data, forKey: lastAutoStopEventKey)
+        } else {
+            userDefaults.removeObject(forKey: lastAutoStopEventKey)
         }
     }
 

@@ -180,6 +180,19 @@ private struct CaptureMenuCommands: Commands {
 
             Divider()
 
+            Button("Check for Updates...") {
+                Task {
+                    await viewModel.checkForUpdatesNow()
+                }
+            }
+            .disabled(viewModel.appUpdater.state.isBusy)
+
+            Button("Reveal Recording Log...") {
+                viewModel.revealRecordingDiagnosticsLog()
+            }
+
+            Divider()
+
             OpenSettingsTabCommandButton(title: "Allowed Apps...", tab: .privacy, viewModel: viewModel)
             OpenSettingsTabCommandButton(title: "Shortcuts & Microphone...", tab: .shortcutsAndMic, viewModel: viewModel)
             OpenSettingsTabCommandButton(title: "Video & Storage Settings...", tab: .videoAndStorage, viewModel: viewModel)

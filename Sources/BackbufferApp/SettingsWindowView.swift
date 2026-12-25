@@ -1202,6 +1202,7 @@ struct SettingsWindowView: View {
             outputFolderCard
                 .disabled(isLocked)
                 .opacity(isLocked ? 0.55 : 1.0)
+            softwareUpdatesCard
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -1369,6 +1370,125 @@ struct SettingsWindowView: View {
                     .foregroundColor(Theme.textMuted)
                     .lineLimit(1)
             }
+        }
+    }
+
+    private var softwareUpdatesCard: some View {
+        settingCard(
+            title: "Software Updates",
+            subtitle: "v\(viewModel.appUpdater.currentVersionString) · Keeps All Clips & Settings"
+        ) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .top, spacing: 10) {
+                    BackbufferSwitchToggle(isOn: viewModel.settings.autoInstallPatchUpdates) {
+                        viewModel.updateAutoInstallPatchUpdates(!viewModel.settings.autoInstallPatchUpdates)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Auto-Install Bug Fix Updates (Silent)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(Theme.textPrimary)
+                            StatusPill(text: "Patch Only", tone: .emerald, fontSize: 9.5)
+                        }
+                        Text("Automatically installs bug-fix patches (e.g. v1.3.1 → v1.3.2) when Backbuffer launches idle. Feature & major updates (v1.4.0+) always ask first. Recordings and settings are never removed.")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(Theme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Rectangle().fill(Theme.border).frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Text(verbatim: updateStatusSummaryText)
+                        .font(Theme.mono(10.5, weight: .medium))
+                        .foregroundColor(updateStatusSummaryColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        viewModel.revealRecordingDiagnosticsLog()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Recording Log")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+
+                    if let candidate = viewModel.appUpdater.state.availableCandidate {
+                        Button {
+                            Task {
+                                await viewModel.installAvailableUpdateNow()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.down.circle.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(verbatim: "Update to \(candidate.tagName)")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                        }
+                        .buttonStyle(AmberCTAButtonStyle(compact: true))
+                        .disabled(viewModel.areRecordingLockedSettingsDisabled || viewModel.appUpdater.state.isBusy)
+                    } else {
+                        Button {
+                            Task {
+                                await viewModel.checkForUpdatesNow()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(viewModel.appUpdater.state == .checking ? "Checking..." : "Check for Updates")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                        }
+                        .buttonStyle(GraphiteSecondaryButtonStyle(compact: true))
+                        .disabled(viewModel.appUpdater.state.isBusy)
+                    }
+                }
+            }
+        }
+    }
+
+    private var updateStatusSummaryText: String {
+        switch viewModel.appUpdater.state {
+        case .idle:
+            return "Installed v\(viewModel.appUpdater.currentVersionString) · Checks GitHub on launch"
+        case .checking:
+            return "Checking GitHub Releases..."
+        case .upToDate(let checked):
+            return "Up to date (v\(checked))"
+        case .available(let candidate):
+            let kindLabel = candidate.kind == .patchUpdate ? "Bug-fix patch" : "Feature update"
+            return "\(kindLabel) \(candidate.tagName) ready to install"
+        case .readyAfterRecording(let candidate):
+            return "Patch \(candidate.tagName) queued — installs after recording stops"
+        case .downloading(let version):
+            return "Downloading \(version)..."
+        case .installing(let version):
+            return "Installing \(version) & relaunching..."
+        case .failed(let message):
+            return message
+        }
+    }
+
+    private var updateStatusSummaryColor: Color {
+        switch viewModel.appUpdater.state {
+        case .upToDate:
+            return Theme.emerald
+        case .available, .readyAfterRecording, .downloading, .installing:
+            return Theme.amber
+        case .failed:
+            return Theme.crimson
+        case .idle, .checking:
+            return Theme.textSecondary
         }
     }
 
